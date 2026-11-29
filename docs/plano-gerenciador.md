@@ -333,7 +333,7 @@ task concluída antes dela (o da T00 parte da `main`). Push e PR (um por branch,
 | T00B | Adiada | | — | |
 | T01 | Concluída (29/11) | dois painéis no agente de mentira (0,1 a 0,5 s); testes de navegador e demais etapas ok | — | `feat/gerenciador-t01-atualizacao` |
 | T02 | Concluída (29/11) | `check --full` ok; conflito entre dois painéis no agente de mentira | — | `feat/gerenciador-t02-conflito` |
-| T03 | Pendente | | — | |
+| T03 | Concluída (29/11) | `check --full` ok; critérios conferidos na janela real (build de depuração) e na de release; MSVC só com `cargo check` (sem Visual Studio aqui); no GNU precisa da `WebView2Loader.dll` ao lado | — | `feat/gerenciador-t03-janela` |
 | T04 | Pendente | | — | |
 | T05 | Pendente | | — | |
 | T06 | Pendente | | — | |

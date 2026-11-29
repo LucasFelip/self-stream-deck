@@ -8,6 +8,11 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
 
 ## [Não lançado]
 
+### Novo
+
+- **Gerenciador no PC** (em construção, ainda fora do instalador): `ssd-manager.exe` abre o painel numa janela do Windows, com o editor de botões, sem
+  digitar endereço nem código. Se o programa do PC estiver parado, a janela explica e carrega sozinha quando ele voltar.
+
 ### Mudado
 
 - **O celular atualiza sozinho:** salvar macros, atalhos, apps ocultos ou a posição de uma tecla atualiza na hora os outros painéis abertos, sem

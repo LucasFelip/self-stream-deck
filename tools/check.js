@@ -31,7 +31,7 @@ const hasAgent = fs.existsSync(path.join(ROOT, 'agent', 'Cargo.toml'));
 add('agent: cargo fmt --check', 'agent', 'cargo', ['fmt', '--all', '--check'], hasAgent);
 add('agent: cargo clippy', 'agent', 'cargo', ['clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'], hasAgent);
 add('agent: cargo test', 'agent', 'cargo', ['test', '--workspace'], hasAgent);
-add('agent: release build', 'agent', 'cargo', ['build', '--release', '-p', 'ssd-agent'], hasAgent);
+add('agent: release build', 'agent', 'cargo', ['build', '--release', '-p', 'ssd-agent', '-p', 'ssd-manager'], hasAgent);
 // the contract (every operation, schemas, security) and the outside-in checks run against that build, on a fake PC
 steps.push({ name: 'docs: links and anchors', cwd: 'tools/docs-check', command: 'node', argv: ['run.cjs'] });
 steps.push({ name: 'one version (agent, web, Android)', cwd: 'tools/version-check', command: 'node', argv: ['run.cjs'] });

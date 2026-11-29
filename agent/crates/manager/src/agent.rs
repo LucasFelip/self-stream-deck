@@ -1,0 +1,240 @@
+//! The agent on this PC, as the manager sees it: its `config.json`, whether it answers, and which addresses the window may show.
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::Value;
+
+/// The manager's own page, served from inside the executable (WebView2 shows a custom protocol `ssd` at this address).
+pub const OWN_PAGE: &str = "http://ssd.localhost/";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Address {
+    pub port: u16,
+    pub token: String,
+}
+
+/// Why the panel cannot be shown yet. The words for each are in `waiting.html`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waiting {
+    /// No `config.json` with a pairing code yet: the agent never ran with this folder.
+    NoConfig,
+    /// Nothing answers on the agent's port.
+    Down,
+    /// Something answers there and refuses the code.
+    Refused,
+}
+
+impl Waiting {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::NoConfig => "no-config",
+            Self::Down => "down",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+/// The port and the pairing code in the agent's `config.json`.
+pub fn read_config(dir: &Path) -> Option<Address> {
+    let text = std::fs::read_to_string(dir.join("config.json")).ok()?;
+    let config: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let token = config.get("token")?.as_str().filter(|t| !t.is_empty())?;
+    let port = match config.get("port") {
+        None => 7878,
+        Some(port) => u16::try_from(port.as_u64()?).ok()?,
+    };
+    Some(Address {
+        port,
+        token: token.to_owned(),
+    })
+}
+
+/// Everything outside letters, digits and `-._~` as `%XX`.
+fn encoded(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+/// The pairing link: the agent keeps the code in a cookie and takes it out of the address.
+pub fn panel_url(address: &Address) -> String {
+    format!(
+        "http://127.0.0.1:{}/?token={}",
+        address.port,
+        encoded(&address.token)
+    )
+}
+
+/// Whether the window may go to this address: the agent's own panel, or the manager's page. The slash after the port closes the tricks
+/// (`:7878.evil.com`, `:7878@evil.com`).
+pub fn may_show(url: &str, port: Option<u16>) -> bool {
+    url == "about:blank"
+        || url.starts_with(OWN_PAGE)
+        || port.is_some_and(|port| url.starts_with(&format!("http://127.0.0.1:{port}/")))
+}
+
+/// Asks `/api/ping` on this PC.
+pub fn ping(address: &Address) -> Result<(), Waiting> {
+    let ask = || -> std::io::Result<String> {
+        let target = SocketAddr::from((Ipv4Addr::LOCALHOST, address.port));
+        let mut stream = TcpStream::connect_timeout(&target, Duration::from_secs(1))?;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+        // a code with a line break would write headers of its own
+        let token: String = address.token.chars().filter(|c| !c.is_control()).collect();
+        // in one write: sent piece by piece, a server may answer and close before the last piece arrives
+        let request = format!(
+            "GET /api/ping HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Token: {token}\r\nConnection: close\r\n\r\n",
+            address.port
+        );
+        stream.write_all(request.as_bytes())?;
+        let mut first = [0u8; 12]; // "HTTP/1.1 200"
+        stream.read_exact(&mut first)?;
+        Ok(String::from_utf8_lossy(&first).into_owned())
+    };
+    match ask() {
+        Ok(status) if status.ends_with("200") => Ok(()),
+        Ok(status) if status.ends_with("401") || status.ends_with("429") => Err(Waiting::Refused),
+        _ => Err(Waiting::Down),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    fn folder(name: &str, config: Option<&str>) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ssd-manager-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        if let Some(config) = config {
+            std::fs::write(dir.join("config.json"), config).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn the_port_and_the_code_come_from_the_agents_config() {
+        let at = |port, token: &str| {
+            Some(Address {
+                port,
+                token: token.to_owned(),
+            })
+        };
+        for (name, config, expected) in [
+            (
+                "full",
+                Some("\u{feff}{\"token\":\"abc\",\"port\":7890}"),
+                at(7890, "abc"),
+            ),
+            ("no-port", Some(r#"{"token":"abc"}"#), at(7878, "abc")),
+            ("no-token", Some(r#"{"port":7890}"#), None),
+            ("bad-port", Some(r#"{"token":"a","port":70000}"#), None),
+            ("broken", Some("{ nope"), None),
+            ("absent", None, None),
+        ] {
+            let dir = folder(name, config);
+            assert_eq!(read_config(&dir), expected, "{name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn the_window_only_goes_to_the_agents_panel_and_its_own_page() {
+        for allowed in [
+            "http://127.0.0.1:7890/",
+            "http://127.0.0.1:7890/?token=a",
+            "http://127.0.0.1:7890/camera.html",
+            "http://ssd.localhost/",
+            "about:blank",
+        ] {
+            assert!(may_show(allowed, Some(7890)), "{allowed}");
+        }
+        for refused in [
+            "https://example.com/",
+            "http://127.0.0.1:7891/",
+            "http://127.0.0.1:7890",
+            "http://127.0.0.1:78901/",
+            "http://127.0.0.1:7890.example.com/",
+            "http://127.0.0.1:7890@example.com/",
+            "http://localhost:7890/",
+            "https://127.0.0.1:7890/",
+            "http://ssd.localhost.example.com/",
+            "file:///C:/Windows/win.ini",
+            "data:text/html,x",
+            "javascript:alert(1)",
+        ] {
+            assert!(!may_show(refused, Some(7890)), "{refused}");
+        }
+        assert!(
+            !may_show("http://127.0.0.1:7890/", None),
+            "no agent known yet"
+        );
+    }
+
+    #[test]
+    fn the_pairing_link_keeps_the_code_as_it_is() {
+        let address = Address {
+            port: 7890,
+            token: "a b&c#d".to_owned(),
+        };
+        assert_eq!(
+            panel_url(&address),
+            "http://127.0.0.1:7890/?token=a%20b%26c%23d"
+        );
+    }
+
+    #[test]
+    fn a_ping_tells_an_agent_that_answers_from_one_that_refuses_or_is_not_there() {
+        for (answer, expected) in [
+            ("HTTP/1.1 200 OK", Ok(())),
+            ("HTTP/1.1 401 Unauthorized", Err(Waiting::Refused)),
+            ("HTTP/1.1 429 Too Many Requests", Err(Waiting::Refused)),
+            ("HTTP/1.1 500 Internal Server Error", Err(Waiting::Down)),
+        ] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let served = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 512];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let read = stream.read(&mut chunk).unwrap();
+                    assert!(read > 0, "the request stopped halfway");
+                    request.extend_from_slice(&chunk[..read]);
+                }
+                write!(stream, "{answer}\r\nContent-Length: 0\r\n\r\n").unwrap();
+                String::from_utf8_lossy(&request).into_owned()
+            });
+            let address = Address {
+                port,
+                token: "abc\r\nX-Other: 1".to_owned(),
+            };
+            assert_eq!(ping(&address), expected, "{answer}");
+            let request = served.join().unwrap();
+            assert!(
+                request.starts_with("GET /api/ping HTTP/1.1\r\n"),
+                "{request}"
+            );
+            assert!(!request.contains("\r\nX-Other"), "{request}");
+        }
+        // a port nobody listens on
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let address = Address {
+            port,
+            token: "abc".to_owned(),
+        };
+        assert_eq!(ping(&address), Err(Waiting::Down));
+    }
+}
