@@ -124,12 +124,17 @@ async fn goto(State(state): State<Arc<AppState>>, request: Request) -> Response 
     json(StatusCode::OK, json!({ "ok": true, "seq": seq }))
 }
 
-/// `POST /api/hook/refresh`: the panel reloads what it shows.
-async fn refresh(State(state): State<Arc<AppState>>) -> Response {
-    let seq = state
+/// Asks every open panel to read again what it shows: after a webhook, and after a change saved here, so the other phones see it.
+pub(crate) fn reload_panels(state: &AppState) -> u64 {
+    state
         .push
         .locked()
-        .push_event("refresh", Value::Null, now_ms());
+        .push_event("refresh", Value::Null, now_ms())
+}
+
+/// `POST /api/hook/refresh`: the panel reloads what it shows.
+async fn refresh(State(state): State<Arc<AppState>>) -> Response {
+    let seq = reload_panels(&state);
     json(StatusCode::OK, json!({ "ok": true, "seq": seq }))
 }
 

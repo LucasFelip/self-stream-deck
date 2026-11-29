@@ -8,6 +8,11 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
 
 ## [Não lançado]
 
+### Mudado
+
+- **O celular atualiza sozinho:** salvar macros, atalhos, apps ocultos ou a posição de uma tecla atualiza na hora os outros painéis abertos, sem
+  precisar tocar em *Atualizar*.
+
 ### Corrigido
 
 - **Girar o celular:** virar a tela enquanto o painel ainda deslizava depois de um arraste do dedo não leva mais para outra aba (voltava para Apps, por

@@ -280,7 +280,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace the shortcut list */
+        /**
+         * Replace the shortcut list
+         * @description A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
+         */
         post: operations["saveShortcuts"];
         delete?: never;
         options?: never;
@@ -297,7 +300,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace the macro list */
+        /**
+         * Replace the macro list
+         * @description A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
+         */
         post: operations["saveMacros"];
         delete?: never;
         options?: never;
@@ -314,7 +320,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace the list of taskbar apps hidden from the deck */
+        /**
+         * Replace the list of taskbar apps hidden from the deck
+         * @description A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
+         */
         post: operations["saveHiddenApps"];
         delete?: never;
         options?: never;
@@ -332,7 +341,10 @@ export interface paths {
         /** Where each key sits on the Apps and Shortcuts pages */
         get: operations["getLayout"];
         put?: never;
-        /** Save the order of one page (duplicates collapse) */
+        /**
+         * Save the order of one page (duplicates collapse)
+         * @description A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
+         */
         post: operations["saveLayout"];
         delete?: never;
         options?: never;

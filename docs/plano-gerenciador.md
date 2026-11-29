@@ -331,7 +331,7 @@ task concluída antes dela (o da T00 parte da `main`). Push e PR (um por branch,
 |---|---|---|---|---|
 | T00 | Concluída (29/11) | `check --full` ok; cenário original 30/30 (não repetido sob carga, e `apps.e2e.cjs` não repetido 5 vezes) | — | `fix/gerenciador-t00-giro-de-tela` |
 | T00B | Adiada | | — | |
-| T01 | Pendente | | — | |
+| T01 | Concluída (29/11) | dois painéis no agente de mentira (0,1 a 0,5 s); testes de navegador e demais etapas ok | — | `feat/gerenciador-t01-atualizacao` |
 | T02 | Pendente | | — | |
 | T03 | Pendente | | — | |
 | T04 | Pendente | | — | |

@@ -245,6 +245,7 @@ paths:
       tags: [editor]
       operationId: saveShortcuts
       summary: Replace the shortcut list
+      description: A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
       requestBody:
         required: true
         content:
@@ -277,6 +278,7 @@ paths:
       tags: [editor]
       operationId: saveMacros
       summary: Replace the macro list
+      description: A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
       requestBody:
         required: true
         content:
@@ -310,6 +312,7 @@ paths:
       tags: [editor]
       operationId: saveHiddenApps
       summary: Replace the list of taskbar apps hidden from the deck
+      description: A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
       requestBody:
         required: true
         content:
@@ -337,6 +340,7 @@ paths:
       tags: [editor]
       operationId: saveLayout
       summary: Save the order of one page (duplicates collapse)
+      description: A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
       requestBody:
         required: true
         content:

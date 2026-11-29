@@ -43,7 +43,9 @@ fn save(state: &AppState, key: &str, value: Vec<Value>) -> Result<(), Response> 
         .lock()
         .unwrap()
         .update(&patch)
-        .map_err(|problem| error(StatusCode::BAD_REQUEST, &problem.to_string()))
+        .map_err(|problem| error(StatusCode::BAD_REQUEST, &problem.to_string()))?;
+    crate::hooks::reload_panels(state);
+    Ok(())
 }
 
 fn shortcut_list(state: &AppState) -> Vec<Value> {

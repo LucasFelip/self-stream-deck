@@ -37,6 +37,8 @@ fn app_configured(platform: Platform, config_json: &str) -> (Router, PathBuf) {
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    // Windows reuses process numbers: a folder left by an earlier run would bring its app cache into this one
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("index.html"), "<title>deck</title>").unwrap();
     std::fs::write(dir.join("pair.html"), "<title>pair</title>").unwrap();
@@ -1050,6 +1052,70 @@ async fn the_editor_can_be_turned_off() {
 }
 
 #[tokio::test]
+async fn every_saved_change_asks_the_open_panels_to_reload() {
+    let state = state_configured(r#"{"token":"tok"}"#, everything());
+    let app = router(state.clone());
+    post(&app, "/api/refresh", "").await;
+    let apps = body_of(call(&app, "GET", "/api/apps", &[("x-token", "tok")]).await).await;
+    let hidden = format!(
+        r#"{{"hidden":["{}"]}}"#,
+        apps["apps"][0]["id"].as_str().unwrap()
+    );
+    assert!(events(&state).is_empty(), "reading asks for nothing");
+
+    for (saved, (path, body)) in [
+        (
+            "/api/editor/shortcuts",
+            r#"{"items":[{"label":"Copiar","keys":"ctrl+c"}]}"#,
+        ),
+        (
+            "/api/editor/macros",
+            r#"{"items":[{"label":"Esperar","steps":[{"type":"wait","ms":100}]}]}"#,
+        ),
+        ("/api/editor/apps", hidden.as_str()),
+        ("/api/layout", r#"{"page":"apps","order":["a:one"]}"#),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            post(&app, path, body).await.status(),
+            StatusCode::OK,
+            "{path}"
+        );
+        let queued = events(&state);
+        assert_eq!(queued.len(), saved + 1, "{path}: one event for one save");
+        assert_eq!(
+            queued[saved],
+            ("refresh".to_owned(), serde_json::Value::Null),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_change_leaves_the_panels_alone() {
+    let paths = [
+        "/api/editor/shortcuts",
+        "/api/editor/macros",
+        "/api/editor/apps",
+        "/api/layout",
+    ];
+    for (config, status) in [
+        (r#"{"token":"tok"}"#, StatusCode::BAD_REQUEST),
+        (r#"{"token":"tok","editor":false}"#, StatusCode::FORBIDDEN),
+    ] {
+        let state = state_configured(config, everything());
+        let app = router(state.clone());
+        for path in paths {
+            let bad = r#"{"items":"x","hidden":"x","page":"x"}"#;
+            assert_eq!(post(&app, path, bad).await.status(), status, "{path}");
+        }
+        assert!(events(&state).is_empty(), "{config}");
+    }
+}
+
+#[tokio::test]
 async fn a_macro_runs_its_steps_reports_each_one_and_hands_the_camera_back() {
     let input = Arc::new(ssd_core::ports::FakeInput::default());
     let (app, _) = app_configured(
@@ -1531,18 +1597,20 @@ async fn the_token_in_the_address_works_for_pairing_and_ping_only() {
 
 /// A state (not only a router) with this config and these ports, to step the rules by hand.
 fn rules_state(rules: &str, platform: Platform) -> Arc<AppState> {
+    state_configured(&format!(r#"{{"token":"tok","rules":{rules}}}"#), platform)
+}
+
+/// A state of its own folder, for the tests that also look inside it (the queued panel events, the rules).
+fn state_configured(config_json: &str, platform: Platform) -> Arc<AppState> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "ssd-api-rules-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    let _ = std::fs::remove_dir_all(&dir); // as in app_configured
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("config.json"),
-        format!(r#"{{"token":"tok","rules":{rules}}}"#),
-    )
-    .unwrap();
+    std::fs::write(dir.join("config.json"), config_json).unwrap();
     AppState::new(Config::load(&dir).unwrap(), "PC", dir, platform)
 }
 

@@ -189,6 +189,7 @@ fn save_layout(state: &Arc<AppState>, body: &[u8]) -> Response {
     if let Err(problem) = state.config.locked().update(&patch) {
         return error(StatusCode::BAD_REQUEST, &problem.to_string());
     }
+    crate::hooks::reload_panels(state);
     json(StatusCode::OK, tile_order(state))
 }
 
