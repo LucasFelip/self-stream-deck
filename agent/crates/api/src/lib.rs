@@ -9,6 +9,7 @@ mod editor;
 pub mod embedded;
 mod events;
 mod hooks;
+mod manager;
 mod media;
 mod monitorroutes;
 mod powerroutes;
@@ -86,6 +87,8 @@ pub struct AppState {
     pub push: Mutex<PushStore>,
     /// the automation rules and where they stand (ADR 0011)
     pub rules: Mutex<automation::Runtime>,
+    /// the key of the manager window, new at every start (`new_manager_key`); none until then
+    manager_key: Mutex<Option<String>>,
     /// the shutdown this agent scheduled, for the countdown on the phone
     pub scheduled: Mutex<Option<Scheduled>>,
     /// macros being run (one run of each at a time)
@@ -117,6 +120,7 @@ impl AppState {
             camera: Arc::new(camera::Camera::default()),
             push: Mutex::new(push),
             rules: Mutex::new(automation::Runtime::default()),
+            manager_key: Mutex::new(None),
             scheduled: Mutex::new(None),
             info_cache: Mutex::new(None),
             running_macros: Mutex::new(Default::default()),

@@ -218,6 +218,32 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
       await page.eval(`document.getElementById('scrim').click()`);
       await page.waitFor(`document.getElementById('menu-pop').hidden && document.getElementById('scrim').hidden`, 'the menu closed');
     });
+    for (const [label, width, height] of [['landscape', 836, 387], ['portrait', 411, 914]]) {
+      await test(`the manager window (${label}): nothing until it hands over its key, then "conectado" or "sem acesso", covering no tab nor the gear`, async () => {
+        const own = await browser2(width, height);
+        try {
+          await own.waitFor(`document.body.dataset.state === 'online'`, 'online', 9000);
+          deck.model.calls.length = 0;
+          assert.strictEqual(await own.eval(`Boolean(document.getElementById('manager-status'))`), false, 'nothing of the manager in a phone or a browser');
+          assert.strictEqual(deck.model.calls.some((call) => call.path.startsWith('/api/manager')), false);
+          const hand = (key) => own.eval(`(() => { window.__ssdManagerKey = ${JSON.stringify(key)}; window.dispatchEvent(new Event('ssd-manager-key')); })()`);
+          await hand(deck.model.managerKey);
+          await own.waitFor(`document.querySelector('#manager-status small')?.textContent === 'conectado'`, 'connected');
+          const overlaps = await own.eval(`(() => {
+            const badge = document.getElementById('manager-status').getBoundingClientRect();
+            const hit = (e) => { const r = e.getBoundingClientRect(); return badge.left < r.right - 0.5 && badge.right > r.left + 0.5 && badge.top < r.bottom - 0.5 && badge.bottom > r.top + 0.5; };
+            return { tabs: [...document.querySelectorAll('#tabs .tab')].filter(hit).length, gear: hit(document.getElementById('menu')), tiles: [...document.querySelectorAll('.page[data-section="apps"] .tile')].filter(hit).length, inside: badge.left >= 0 && badge.right <= innerWidth && badge.top >= 0 && badge.bottom <= innerHeight };
+          })()`);
+          assert.deepStrictEqual(overlaps, { tabs: 0, gear: false, tiles: 0, inside: true });
+          await hand('outra-chave');
+          await own.waitFor(`document.querySelector('#manager-status small')?.textContent === 'sem acesso'`, 'refused');
+          assert.match(await own.eval(`document.getElementById('manager-status').getAttribute('aria-label')`), /sem permissão/);
+          // a restarted agent: the window hands over the new key and the panel is allowed again
+          await hand(deck.model.managerKey);
+          await own.waitFor(`document.querySelector('#manager-status small')?.textContent === 'conectado'`, 'connected again');
+        } finally { own.close?.(); }
+      });
+    }
   } finally {
     browser.close();
     extra.forEach((other) => other.close());

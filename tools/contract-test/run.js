@@ -123,7 +123,7 @@ async function startAgent(port, overrides) {
   const url = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const up = await request(url, fixture.token, { method: 'GET', path: '/api/ping' }).then((r) => r.status === 200, () => false);
-    if (up) return { url, token: fixture.token, webhookKey: WEBHOOK_KEY, calls: [], external: true, close: () => { child.kill(); fs.rmSync(data, { recursive: true, force: true }); } };
+    if (up) return { url, token: fixture.token, webhookKey: WEBHOOK_KEY, managerKey: fs.readFileSync(path.join(data, 'manager.key'), 'utf8'), calls: [], external: true, close: () => { child.kill(); fs.rmSync(data, { recursive: true, force: true }); } };
     await sleep(250);
   }
   child.kill();
@@ -204,6 +204,10 @@ async function runCase(c, targets, env, canOs) {
     return skip(c.name, 'runs an OS program; needs a fake platform');
   }
 
+  if (c.auth === 'manager') {
+    if (!target.managerKey) return skip(c.name, 'needs the manager key of an agent this test started');
+    c = { ...c, headers: { ...c.headers, 'X-Manager-Key': target.managerKey } };
+  }
   if (c.before) c.before(target.hooks);
   try {
     target.calls.length = 0;

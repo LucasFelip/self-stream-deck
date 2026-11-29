@@ -51,6 +51,25 @@ pub fn read_config(dir: &Path) -> Option<Address> {
     })
 }
 
+/// The key the running agent wrote at start. Only hex gets through: it is put into a script of the page.
+pub fn read_key(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("manager.key")).ok()?;
+    let key = text.trim();
+    ((32..=128).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| key.to_owned())
+}
+
+/// What hands the key to the panel on screen, or nothing: only the agent's own address gets it. The panel listens for the event
+/// (`web/src/features/manager`); sending it again changes nothing.
+pub fn key_script(url: &str, port: u16, key: &str) -> Option<String> {
+    url.starts_with(&format!("http://127.0.0.1:{port}/"))
+        .then(|| {
+            format!(
+                "window.__ssdManagerKey='{key}';window.dispatchEvent(new Event('ssd-manager-key'))"
+            )
+        })
+}
+
 /// Everything outside letters, digits and `-._~` as `%XX`.
 fn encoded(text: &str) -> String {
     text.bytes()
@@ -145,6 +164,34 @@ mod tests {
             let dir = folder(name, config);
             assert_eq!(read_config(&dir), expected, "{name}");
             let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn only_a_hex_key_is_read_and_only_the_agents_page_gets_it() {
+        let good = "0123456789abcdef".repeat(4);
+        for (name, text, expected) in [
+            ("key", good.clone(), Some(good.clone())),
+            ("line", format!("{good}\r\n"), Some(good.clone())),
+            ("short", "abc".to_owned(), None),
+            ("script", format!("{}';alert(1);'", "a".repeat(40)), None),
+            ("long", "a".repeat(129), None),
+        ] {
+            let dir = folder(name, None);
+            std::fs::write(dir.join("manager.key"), text).unwrap();
+            assert_eq!(read_key(&dir), expected, "{name}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        assert_eq!(read_key(&folder("no-key", None)), None);
+        let script = key_script("http://127.0.0.1:7890/", 7890, &good).unwrap();
+        assert!(script.contains(&good) && script.contains("ssd-manager-key"));
+        for other in [
+            OWN_PAGE,
+            "about:blank",
+            "http://127.0.0.1:7891/",
+            "https://example.com/",
+        ] {
+            assert_eq!(key_script(other, 7890, &good), None, "{other}");
         }
     }
 

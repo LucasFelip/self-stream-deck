@@ -1,6 +1,7 @@
 import type { PagerApi } from './PagerContext';
 import { SECTIONS } from './sections';
 import { Icon } from '../ui/Icon';
+import { ManagerBadge } from '../features/manager/ManagerBadge';
 
 interface NavProps {
   pager: PagerApi;
@@ -31,6 +32,7 @@ export function Nav({ pager, menuOpen, onMenu }: NavProps) {
           </button>
         ))}
       </div>
+      <ManagerBadge />
       <div className="nav-end">
         <button id="menu" className="icon-btn quiet" type="button" aria-label="Configurações" aria-haspopup="true" aria-expanded={menuOpen} onClick={onMenu}>
           <Icon name="settings" size={20} />

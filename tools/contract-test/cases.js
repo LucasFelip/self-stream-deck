@@ -18,6 +18,8 @@ const cases = [
   // ---- system
   { name: 'ping', method: 'GET', path: '/api/ping', status: 200 },
   { name: 'request counters', method: 'GET', path: '/api/requests', status: 200, check: (r, e) => e.assert.ok(Object.keys(r.json.counts).length > 0) },
+  { name: 'manager: the key of this start opens it', auth: 'manager', method: 'GET', path: '/api/manager/ping', status: 200 },
+  { name: 'manager: the pairing code alone does not', method: 'GET', path: '/api/manager/ping', status: 401 },
   { name: 'pair-code is the token', method: 'GET', path: '/api/pair-code', status: 200, check: (r, e) => e.assert.strictEqual(r.json.code, e.fixture.token) },
   { name: 'an unknown route is a JSON 404', method: 'GET', path: '/api/nope', status: 404, spec: false, check: (r, e) => e.assert.ok(typeof r.json.error === 'string') },
 

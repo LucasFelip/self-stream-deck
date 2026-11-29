@@ -346,6 +346,11 @@ async fn run() -> Result<(), String> {
         }
     );
 
+    // after the port is ours: a copy that cannot start leaves the running one's key alone
+    if let Err(problem) = state.new_manager_key() {
+        tracing::warn!("the manager window will have no permission: manager.key could not be written ({problem})");
+    }
+
     #[cfg(windows)]
     if !args.no_tray {
         tray::start(tray::Info {

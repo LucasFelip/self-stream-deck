@@ -21,6 +21,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/manager/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the manager key is the current one
+         * @description Only on the local port: a request through an HTTPS port, from another machine or to another name than this PC's loopback gets `404`. A missing or wrong key counts as a failed attempt; the pairing code and the webhook key do not open it.
+         */
+        get: operations["managerPing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair-code": {
         parameters: {
             query?: never;
@@ -1688,6 +1708,30 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerPing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             421: components["responses"]["BadHost"];
             429: components["responses"]["LockedOut"];
         };

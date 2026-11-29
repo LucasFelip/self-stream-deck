@@ -64,6 +64,7 @@ async function fakeDeck() {
     calls: [],
     down: false, // true: the PC "went away" (the state answers 503)
     layout: { apps: [], shortcuts: [] },
+    managerKey: 'chave-de-teste-do-gerenciador', // what /api/manager/* asks for
     // how many times each saved list changed; a test bumps one to play a save made on another phone
     revisions: { shortcuts: 1, macros: 1, apps: 1, layout: { apps: 1, shortcuts: 1 } },
     power: { enabled: true, hibernate: false, fastStartup: false, uptimeSec: 3 * 3600, lastBoot: '2026-10-22T08:00:00', rebootPending: false, scheduled: null, openApps: [{ name: 'Navegador', count: 2 }, { name: 'Editor', count: 1 }] },
@@ -188,6 +189,9 @@ data: ${JSON.stringify(sampleReply())}
       });
     }
     if (key === 'GET /api/layout') return sendJson(res, 200, { ...model.layout, revisions: { ...model.revisions.layout } });
+    if (key === 'GET /api/manager/ping') {
+      return req.headers['x-manager-key'] === model.managerKey ? sendJson(res, 200, { ok: true }) : sendJson(res, 401, { error: 'unauthorized' });
+    }
     if (key === 'GET /api/pair-code') return sendJson(res, 200, { code: 'codigo-de-teste' });
     const changed = () => sendJson(res, 409, { error: 'this list was changed somewhere else after it was read' });
     const stale = (now) => body.revision !== undefined && body.revision !== now;

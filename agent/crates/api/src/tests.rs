@@ -1923,3 +1923,135 @@ async fn the_rules_can_be_paused_from_the_phone_and_the_webhook_key_cannot_do_it
         StatusCode::UNAUTHORIZED
     );
 }
+
+// ---- the manager's routes
+
+const LOCAL: [u8; 4] = [127, 0, 0, 1];
+
+async fn manager_call(
+    app: &Router,
+    method: &str,
+    headers: &[(&str, &str)],
+    host: &str,
+    from: [u8; 4],
+    secure: bool,
+) -> StatusCode {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri("/api/manager/ping")
+        .header("host", host);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let mut request = builder.body(Body::empty()).unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from((from, 40000))));
+    if secure {
+        request.extensions_mut().insert(Secure);
+    }
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+fn key_in(state: &AppState) -> String {
+    std::fs::read_to_string(state.config.locked().dir().join("manager.key")).unwrap()
+}
+
+#[tokio::test]
+async fn every_start_writes_a_new_manager_key_and_only_the_newest_opens() {
+    let state = state_configured(r#"{"token":"tok"}"#, Platform::default());
+    let app = router(state.clone());
+    // before the agent has a key, nothing opens
+    for candidate in ["", "tok"] {
+        let headers = [("x-manager-key", candidate)];
+        assert_eq!(
+            manager_call(&app, "GET", &headers, "127.0.0.1:7878", LOCAL, false).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    state.new_manager_key().unwrap();
+    let first = key_in(&state);
+    assert_eq!(first.len(), 64, "256 bits as hex");
+    assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
+    state.new_manager_key().unwrap();
+    let second = key_in(&state);
+    assert_ne!(first, second);
+    for (key, status) in [
+        (&second, StatusCode::OK),
+        (&first, StatusCode::UNAUTHORIZED),
+    ] {
+        let headers = [("x-manager-key", key.as_str())];
+        for host in ["127.0.0.1:7878", "localhost:7878"] {
+            assert_eq!(
+                manager_call(&app, "GET", &headers, host, LOCAL, false).await,
+                status
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_token_and_the_webhook_key_do_not_open_the_manager_and_failures_lock_out() {
+    let state = state_configured(
+        r#"{"token":"tok","webhookKey":"hook-key-0123456789"}"#,
+        Platform::default(),
+    );
+    state.new_manager_key().unwrap();
+    let key = key_in(&state);
+    let app = router(state);
+    let attempts: [&[(&str, &str)]; 5] = [
+        &[],
+        &[("x-manager-key", "wrong")],
+        &[("x-token", "tok")],
+        &[("cookie", "ssd_token=tok")],
+        &[
+            ("authorization", "Bearer hook-key-0123456789"),
+            ("x-manager-key", "hook-key-0123456789"),
+        ],
+    ];
+    // ten failures in a minute, whatever was tried
+    for attempt in attempts.iter().cycle().take(10) {
+        assert_eq!(
+            manager_call(&app, "GET", attempt, "127.0.0.1:7878", LOCAL, false).await,
+            StatusCode::UNAUTHORIZED,
+            "{attempt:?}"
+        );
+    }
+    let right = [("x-manager-key", key.as_str())];
+    assert_eq!(
+        manager_call(&app, "GET", &right, "127.0.0.1:7878", LOCAL, false).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn the_manager_routes_are_not_there_for_the_network() {
+    let state = state_configured(r#"{"token":"tok"}"#, Platform::default());
+    state.new_manager_key().unwrap();
+    let key = key_in(&state);
+    let app = router(state);
+    let right = [("x-manager-key", key.as_str()), ("x-token", "tok")];
+    for (host, from, secure) in [
+        ("127.0.0.1:7878", LOCAL, true), // an HTTPS port, even from this PC
+        ("192.168.0.2:7879", [192, 168, 0, 9], true), // a phone on the Wi-Fi
+        ("127.0.0.1:7878", [192, 168, 0, 9], false),
+        ("192.168.0.2:7878", LOCAL, false),
+    ] {
+        for method in ["GET", "POST"] {
+            assert_eq!(
+                manager_call(&app, method, &right, host, from, secure).await,
+                StatusCode::NOT_FOUND,
+                "{method} {host} {from:?} {secure}"
+            );
+        }
+    }
+    // a change asked by a page of another site is refused even with the key
+    let foreign = [
+        ("x-manager-key", key.as_str()),
+        ("origin", "https://example.com"),
+    ];
+    assert_eq!(
+        manager_call(&app, "POST", &foreign, "127.0.0.1:7878", LOCAL, false).await,
+        StatusCode::FORBIDDEN
+    );
+}

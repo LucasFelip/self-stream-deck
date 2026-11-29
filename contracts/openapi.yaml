@@ -40,6 +40,7 @@ tags:
   - { name: hooks, description: 'Webhooks that put notices, page switches and values into the panel (own key, ADR 0010)' }
   - { name: events, description: Live updates (server-sent events) }
   - { name: system, description: Health, pairing and diagnostics }
+  - { name: manager, description: 'What only the manager window of this PC may do (its own key, local port only)' }
 
 paths:
   /api/ping:
@@ -50,6 +51,22 @@ paths:
       responses:
         '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
+  /api/manager/ping:
+    get:
+      tags: [manager]
+      operationId: managerPing
+      summary: Whether the manager key is the current one
+      description: >-
+        Only on the local port: a request through an HTTPS port, from another machine or to another name than this PC's loopback gets `404`.
+        A missing or wrong key counts as a failed attempt; the pairing code and the webhook key do not open it.
+      security: [{ managerKey: [] }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '421': { $ref: '#/components/responses/BadHost' }
         '429': { $ref: '#/components/responses/LockedOut' }
 
@@ -1046,6 +1063,7 @@ components:
   securitySchemes:
     tokenQuery: { type: apiKey, in: query, name: token, description: 'the pairing token (`/?token=...` sets the cookie and drops it from the URL)' }
     tokenHeader: { type: apiKey, in: header, name: X-Token }
+    managerKey: { type: apiKey, in: header, name: X-Manager-Key, description: 'a new one at every start, in `manager.key` of the data folder; opens /api/manager/* on the local port and nothing else' }
     tokenCookie: { type: apiKey, in: cookie, name: ssd_token, description: 'set by the pairing link; HttpOnly, SameSite=Lax' }
     webhookBearer: { type: http, scheme: bearer, description: 'the webhook key (`ssd webhook`): opens /api/hook/* and nothing else; `X-Token` carries it too' }
     webhookKeyQuery: { type: apiKey, in: query, name: key, description: 'the webhook key, for senders that cannot set a header; only on /api/hook/*' }

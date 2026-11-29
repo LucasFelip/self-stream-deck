@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, MessageBoxW, ASFW_ANY, MB_ICONWARNING, MB_OK,
 };
 use wry::http::{header::CONTENT_TYPE, Response};
-use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
 use crate::agent::{self, Waiting, OWN_PAGE};
 use crate::options::Options;
@@ -53,7 +53,14 @@ window.addEventListener('DOMContentLoaded', () => {
 
 enum Notice {
     Waiting(Waiting),
-    Ready(String),
+    Ready {
+        url: String,
+        port: u16,
+        /// the agent's key of this start, when it could be read
+        key: Option<String>,
+    },
+    /// a page finished loading: it has to be given the key again
+    Loaded,
     ComeForward,
 }
 
@@ -141,7 +148,12 @@ fn watch(data_dir: &Path, port: &AtomicU16, proxy: &EventLoopProxy<Notice>, retr
                 Ok(()) => {
                     port.store(address.port, Ordering::Relaxed);
                     shown = true;
-                    (Notice::Ready(agent::panel_url(address)), 3)
+                    let ready = Notice::Ready {
+                        url: agent::panel_url(address),
+                        port: address.port,
+                        key: agent::read_key(data_dir),
+                    };
+                    (ready, 3)
                 }
                 // asking often with a refused code would lock this PC out of its own agent
                 Err(Waiting::Refused) => (Notice::Waiting(Waiting::Refused), 20),
@@ -227,6 +239,14 @@ pub fn run(options: Options) -> i32 {
                 let _ = retry.send(());
             }
         })
+        .with_on_page_load_handler({
+            let proxy = events.create_proxy();
+            move |event, _| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    let _ = proxy.send_event(Notice::Loaded);
+                }
+            }
+        })
         .with_devtools(cfg!(debug_assertions));
     if let Some(debug_port) = options.debug_port {
         // wry's own defaults, which this call replaces, and the debugging port
@@ -267,6 +287,17 @@ pub fn run(options: Options) -> i32 {
     }
 
     let mut loaded: Option<String> = None;
+    // the port and the key of the agent on screen
+    let mut permission: Option<(u16, String)> = None;
+    let hand_over = |webview: &wry::WebView, permission: &Option<(u16, String)>| {
+        let Some((port, key)) = permission else {
+            return;
+        };
+        let Ok(url) = webview.url() else { return };
+        if let Some(script) = agent::key_script(&url, *port, key) {
+            let _ = webview.evaluate_script(&script);
+        }
+    };
     events.run(move |event, _, control| {
         *control = ControlFlow::Wait;
         match event {
@@ -274,11 +305,16 @@ pub fn run(options: Options) -> i32 {
                 event: WindowEvent::CloseRequested,
                 ..
             } => *control = ControlFlow::Exit,
-            Event::UserEvent(Notice::Ready(url)) => {
+            Event::UserEvent(Notice::Ready { url, port, key }) => {
+                permission = key.map(|key| (port, key));
                 if loaded.as_deref() != Some(url.as_str()) && webview.load_url(&url).is_ok() {
                     loaded = Some(url);
+                } else {
+                    // every few seconds: a restarted agent has a new key
+                    hand_over(&webview, &permission);
                 }
             }
+            Event::UserEvent(Notice::Loaded) => hand_over(&webview, &permission),
             Event::UserEvent(Notice::Waiting(waiting)) => {
                 // once the panel is up it stays: it has its own notice for a PC that stops answering, and what was typed is kept
                 if loaded.is_none() {

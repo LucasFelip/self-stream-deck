@@ -113,6 +113,7 @@ pub(crate) fn table() -> Router<Arc<AppState>> {
         .merge(crate::editor::routes())
         .merge(crate::camera::routes())
         .merge(crate::hooks::routes())
+        .merge(crate::manager::routes())
         .merge(crate::automation::routes())
 }
 
