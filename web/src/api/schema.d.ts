@@ -41,6 +41,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/manager/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every app, hidden ones too, with the file of the added ones */
+        get: operations["managerListApps"];
+        put?: never;
+        /**
+         * Add a program of this PC to the deck
+         * @description An `.exe` or `.lnk` of this PC (not on the network). The agent makes its own shortcut in the data folder, which a tap starts through Explorer, without administrator rights. Up to 60 added apps.
+         */
+        post: operations["managerAddApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/manager/apps/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change the name, the arguments or the start folder of an added app */
+        post: operations["managerChangeApp"];
+        /** Remove an added app, with its shortcut, icon, place and hidden mark */
+        delete: operations["managerRemoveApp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair-code": {
         parameters: {
             query?: never;
@@ -1061,6 +1100,31 @@ export interface components {
         Error: {
             error: string;
         };
+        ManagerApp: {
+            id: string;
+            name: string;
+            /**
+             * @description pinned to the taskbar, or added in the manager
+             * @enum {unknown}
+             */
+            source: "taskbar" | "custom";
+            hidden: boolean;
+            hasIcon: boolean;
+            iconVersion: string;
+            /** @description the file of an added app is not there anymore */
+            missing: boolean;
+            /** @description only the added ones */
+            path?: string;
+            args?: string;
+            cwd?: string;
+        };
+        ManagerRefusal: {
+            error: string;
+            /** @enum {unknown} */
+            reason: "path" | "extension" | "relative" | "network" | "missing" | "not-a-file" | "name" | "args" | "folder" | "limit" | "duplicate" | "taskbar" | "in-use";
+            /** @description with `in-use`, the macros that open or place the app */
+            macros?: string[];
+        };
         /** @description Changes when a saved list does. Send the one you read: if the list changed meanwhile, the answer is `409` and nothing is written. A body without it saves over whatever is there. */
         Revision: number;
         Ok: {
@@ -1736,6 +1800,180 @@ export interface operations {
             429: components["responses"]["LockedOut"];
         };
     };
+    managerListApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        apps: components["schemas"]["ManagerApp"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerAddApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description the complete path of the file */
+                    path: string;
+                    /** @description left out */
+                    name?: string;
+                    args?: string;
+                    /** @description the start folder; empty or left out, the program's own */
+                    cwd?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description added */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                    };
+                };
+            };
+            /** @description refused, with the reason */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            /** @description already added with these arguments */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            413: components["responses"]["TooLarge"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerChangeApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    args?: string;
+                    cwd?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description refused, with the reason */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            /** @description pinned to the taskbar (`taskbar`), or the same as another added app (`duplicate`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            413: components["responses"]["TooLarge"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerRemoveApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            /** @description pinned to the taskbar (`taskbar`), or used by macros (`in-use`, with their names) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
     getPairCode: {
         parameters: {
             query?: never;
@@ -1906,6 +2144,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["CrossOrigin"];
             404: components["responses"]["NotFound"];
+            /** @description the file of an added app is not on the PC anymore */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     setMic: {

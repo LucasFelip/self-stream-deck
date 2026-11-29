@@ -1,14 +1,18 @@
 //! The taskbar apps: the list, the icons and reading the taskbar again. The list lives in the state (read from the cache at start, so the
-//! phone has keys at once), is refreshed in the background when the pinned folder changed, and is rebuilt on "Atualizar".
+//! phone has keys at once), is refreshed in the background when the pinned folder changed, and is rebuilt on "Atualizar". The apps
+//! added in the manager (`customApps`) come after the pinned ones.
 use ssd_core::sync::Locked;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
+use ssd_core::custom::{self, CustomApp};
+use ssd_core::ports::Adopted;
 use ssd_core::taskbar::{
-    folder_signature, read_cache, to_apps, write_cache, App, Cache, TaskbarItem,
+    folder_signature, process_name, read_cache, to_apps, write_cache, App, Cache, TaskbarItem,
 };
 
 use crate::{error_json, with_security, AppState};
@@ -19,9 +23,56 @@ pub struct AppsState {
     pub items: Vec<TaskbarItem>,
     pub signature: String,
     pub rev: u64,
+    /// the apps added in the manager, as the last look at them found them
+    pub custom: Vec<Added>,
 }
 
-fn hidden(state: &AppState) -> Vec<String> {
+/// An added app and what was made of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    pub app: CustomApp,
+    pub adopted: Adopted,
+    /// the shortcut in the data folder, the thing that is started
+    pub lnk: String,
+}
+
+impl Added {
+    fn key(&self) -> App {
+        App {
+            id: self.app.id.clone(),
+            name: self.app.name.clone(),
+            lnk: self.lnk.clone(),
+            proc: process_name(&self.adopted.target),
+            has_icon: self.adopted.has_icon,
+            icon_version: self
+                .adopted
+                .icon_hash
+                .as_deref()
+                .map(|h| h.chars().take(8).collect())
+                .unwrap_or_default(),
+            // a shortcut that starts no file (a shell: item) has only itself to look for
+            file: Some(if self.adopted.target.is_empty() {
+                self.lnk.clone()
+            } else {
+                self.adopted.target.clone()
+            }),
+        }
+    }
+}
+
+/// Where the shortcut of an added app is kept.
+pub fn shortcut_of(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir.join("custom-apps").join(format!("{id}.lnk"))
+}
+
+/// An added app whose program (or shortcut) is not there anymore. Pinned apps are Windows' to keep.
+pub fn is_missing(app: &App) -> bool {
+    app.file
+        .as_deref()
+        .is_some_and(|file| !Path::new(file).exists() || !Path::new(&app.lnk).exists())
+}
+
+pub(crate) fn hidden(state: &AppState) -> Vec<String> {
     let config = state.config.locked();
     match config.get("hidden") {
         Some(Value::Array(ids)) => ids
@@ -32,9 +83,70 @@ fn hidden(state: &AppState) -> Vec<String> {
     }
 }
 
+/// Every app, hidden ones too: the pinned ones, then the added ones. An added app never replaces a pinned one, even of the same program.
+pub fn all(state: &AppState) -> Vec<App> {
+    let apps = state.apps.locked();
+    let mut list = to_apps(&apps.items, &[]);
+    list.extend(apps.custom.iter().map(Added::key));
+    list
+}
+
 /// The apps of the Apps page (hidden ones left out).
 pub fn visible(state: &AppState) -> Vec<App> {
-    to_apps(&state.apps.locked().items, &hidden(state))
+    let hidden = hidden(state);
+    let mut list = all(state);
+    list.retain(|app| !hidden.contains(&app.id));
+    list
+}
+
+/// Reads `customApps` and makes sure each has its shortcut and icon. Returns whether the list changed.
+pub async fn sync_custom(state: &Arc<AppState>) -> bool {
+    let Some(taskbar) = state.platform.taskbar.clone() else {
+        return false;
+    };
+    // one look at a time: an older one finishing last must not undo a newer one
+    let _one = state.custom_sync.lock().await;
+    let (listed, data_dir) = {
+        let config = state.config.locked();
+        let (listed, left_out) = custom::parse(config.get("customApps"));
+        if left_out > 0 {
+            tracing::warn!(
+                "{left_out} entries of customApps in config.json are not valid and were left out"
+            );
+        }
+        (listed, config.dir().to_owned())
+    };
+    let icon_dir = state.icon_dir();
+    let made = tokio::task::spawn_blocking(move || {
+        listed
+            .into_iter()
+            .map(|app| {
+                let lnk = shortcut_of(&data_dir, &app.id);
+                let icon = icon_dir.join(format!("{}.png", app.id));
+                let adopted = taskbar.adopt(&app, &lnk, &icon).unwrap_or_else(|problem| {
+                    // the id, never the path: the log goes into `ssd diagnose`
+                    tracing::warn!(id = app.id, "could not prepare an added app: {problem}");
+                    Adopted::default()
+                });
+                Added {
+                    app,
+                    adopted,
+                    lnk: lnk.to_string_lossy().into_owned(),
+                }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await;
+    let Ok(made) = made else {
+        return false;
+    };
+    let mut apps = state.apps.locked();
+    let changed = apps.custom != made;
+    if changed {
+        apps.custom = made;
+        apps.rev += 1;
+    }
+    changed
 }
 
 /// The list from the last run, at once (empty on the very first start).
@@ -51,13 +163,15 @@ pub async fn refresh(state: &Arc<AppState>, force: bool) -> Result<bool, String>
     let Some(taskbar) = state.platform.taskbar.clone() else {
         return Ok(false);
     };
+    // the added apps are looked at every time: their files change without the pinned folder changing
+    let added = sync_custom(state).await;
     let signature = taskbar
         .folder()
         .map_or_else(|| "none".to_owned(), |dir| folder_signature(&dir));
     if !force {
         let current = state.apps.locked();
         if !current.items.is_empty() && current.signature == signature {
-            return Ok(false);
+            return Ok(added);
         }
     }
     let icon_dir = state.icon_dir();
@@ -80,7 +194,7 @@ pub async fn refresh(state: &Arc<AppState>, force: bool) -> Result<bool, String>
             "could not save the apps cache (the next start reads the taskbar again): {problem}"
         );
     }
-    Ok(changed)
+    Ok(changed || added)
 }
 
 pub fn list(state: &AppState) -> Response {
@@ -90,7 +204,7 @@ pub fn list(state: &AppState) -> Response {
 
 /// The icon of any taskbar app (hidden ones too: the editor lists them all). The URL carries `?v=<icon version>`, so a cached copy is never stale.
 pub async fn icon(state: &AppState, id: &str) -> Response {
-    let known = to_apps(&state.apps.locked().items, &[])
+    let known = all(state)
         .into_iter()
         .find(|app| app.id == id && app.has_icon);
     let Some(app) = known else {

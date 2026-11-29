@@ -81,6 +81,10 @@ A janela do PC (`ssd-manager`) tem permissões que o celular não tem. Para isso
 
 Um celular no cabo USB também chega por `127.0.0.1`: é a chave, que ele não tem como ler, que o mantém fora.
 
+É por essas rotas que um programa é acrescentado ao painel (um `.exe` ou `.lnk` deste PC, nunca da rede). O caminho do arquivo só aparece nelas: o
+celular recebe um identificador, o nome e o ícone. O agente faz um atalho próprio na pasta de dados e o abre pelo Explorer, como um clique na barra
+de tarefas, **sem** herdar o administrador do agente. Quem pode escrever no `config.json` já pode escolher o que o painel abre.
+
 ### O que o agente nunca faz
 
 Não abre portas na internet, não fala com serviços de terceiros (a única exceção é o download do filtro da câmera virtual, de um commit fixo e conferido por SHA-256, quando você pede para instalá-lo; e o endereço de atualização, se você configurar um), não grava nada da câmera (só o último quadro fica em memória) e não executa comandos que vieram do celular.

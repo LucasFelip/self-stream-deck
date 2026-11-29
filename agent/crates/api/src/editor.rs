@@ -12,7 +12,7 @@ use axum::response::Response;
 use serde_json::{json, Map, Value};
 use ssd_core::macros::{macro_list, normalize_macros, normalize_shortcuts};
 use ssd_core::ports::{Mute, Zone};
-use ssd_core::taskbar::{to_apps, App};
+use ssd_core::taskbar::App;
 
 use crate::routes::{changed_meanwhile, error, revision_asked};
 use crate::shortcuts::shortcuts;
@@ -20,7 +20,7 @@ use crate::winroutes::launch_app;
 use crate::{json, AppState};
 
 fn all_apps(state: &AppState) -> Vec<App> {
-    to_apps(&state.apps.locked().items, &[])
+    crate::apps::all(state)
 }
 
 /// The editor can be turned off with `"editor": false`.

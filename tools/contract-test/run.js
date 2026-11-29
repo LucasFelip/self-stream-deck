@@ -208,6 +208,12 @@ async function runCase(c, targets, env, canOs) {
     if (!target.managerKey) return skip(c.name, 'needs the manager key of an agent this test started');
     c = { ...c, headers: { ...c.headers, 'X-Manager-Key': target.managerKey } };
   }
+  // `{name}` in a path is a value an earlier case remembered from its answer (c.remember)
+  if (c.path.includes('{')) {
+    const path_ = c.path.replace(/\{(\w+)\}/g, (whole, name) => target.remembered?.[name] ?? whole);
+    if (path_.includes('{')) return skip(c.name, 'an earlier case it depends on did not run');
+    c = { ...c, path: path_ };
+  }
   if (c.before) c.before(target.hooks);
   try {
     target.calls.length = 0;
@@ -243,6 +249,7 @@ async function runCase(c, targets, env, canOs) {
       }
       covered.add(`${found.method} ${found.template} ${res.status}`);
     }
+    if (c.remember) target.remembered = { ...target.remembered, [c.remember]: res.json.id };
     if (c.check) {
       // the fake PC of the Rust agent is its own (other ids and names, no call log): the values the fixture dictates are checked only where
       // the target is backed by the fixture; status, content type and schema are checked everywhere

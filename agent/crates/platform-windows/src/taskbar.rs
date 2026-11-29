@@ -5,7 +5,8 @@
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
-use ssd_core::ports::{PortError, PortResult, TaskbarPort};
+use ssd_core::custom::{is_link, CustomApp, Refusal};
+use ssd_core::ports::{Adopted, PortError, PortResult, TaskbarPort};
 use ssd_core::sha1::sha1_hex;
 use ssd_core::taskbar::{id_of, manifest_executable, packaged_app, TaskbarItem};
 use windows::core::{Interface, PCWSTR, PWSTR};
@@ -14,11 +15,13 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
 };
-use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
+use windows::Win32::Storage::FileSystem::{GetDriveTypeW, WIN32_FIND_DATAW};
 use windows::Win32::Storage::Packaging::Appx::{
     GetPackagePathByFullName, GetPackagesByPackageFamily,
 };
-use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_ALL, STGM_READ};
+use windows::Win32::System::Com::{
+    CoCreateInstance, IPersistFile, CLSCTX_ALL, STGM_READ, STGM_READWRITE,
+};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::UI::Shell::{ExtractAssociatedIconW, IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -71,6 +74,93 @@ fn read_shortcut(path: &Path) -> Option<Shortcut> {
             icon_location: text_of(&icon),
         })
     }
+}
+
+/// Writes a shortcut: a new one to `program`, or changes to the one already at `path`. Empty arguments or folder leave what is there.
+fn write_shortcut(path: &Path, program: Option<&str>, args: &str, folder: &str) -> PortResult<()> {
+    com();
+    let failed = |e: windows::core::Error| PortError::Failed(e.message());
+    let file_name = wide(&path.to_string_lossy());
+    // SAFETY: every string is NUL-terminated and lives until the call that reads it returns; the COM objects are released on drop.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_ALL).map_err(failed)?;
+        let file: IPersistFile = link.cast().map_err(failed)?;
+        match program {
+            Some(program) => link
+                .SetPath(PCWSTR(wide(program).as_ptr()))
+                .map_err(failed)?,
+            None => file
+                .Load(PCWSTR(file_name.as_ptr()), STGM_READWRITE)
+                .map_err(failed)?,
+        }
+        if !args.is_empty() {
+            link.SetArguments(PCWSTR(wide(args).as_ptr()))
+                .map_err(failed)?;
+        }
+        if !folder.is_empty() {
+            link.SetWorkingDirectory(PCWSTR(wide(folder).as_ptr()))
+                .map_err(failed)?;
+        }
+        file.Save(PCWSTR(file_name.as_ptr()), true).map_err(failed)
+    }
+}
+
+/// A packaged app is pinned as "explorer.exe shell:AppsFolder\…": its program is what gives the icon and tells whether it is open (the
+/// shortcut itself still starts it, through Explorer).
+fn resolved(shortcut: Shortcut) -> Shortcut {
+    match packaged_app(&shortcut.target, &shortcut.args)
+        .and_then(|(family, app)| packaged_program(&family, &app))
+    {
+        Some(program) => Shortcut {
+            target: program.to_string_lossy().into_owned(),
+            args: String::new(),
+            ..shortcut
+        },
+        None => shortcut,
+    }
+}
+
+/// The icon of a shortcut as PNG bytes: the one it names, else its target's, else Explorer's, else the one of the shortcut file.
+fn shortcut_png(shortcut: &Shortcut, lnk: &Path) -> Option<Vec<u8>> {
+    let named = expand(
+        shortcut
+            .icon_location
+            .rsplit_once(',')
+            .map_or(shortcut.icon_location.as_str(), |(path, _)| path),
+    );
+    let source = if !named.is_empty() && Path::new(&named).exists() {
+        named
+    } else if !shortcut.target.is_empty() {
+        shortcut.target.clone()
+    } else {
+        PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
+            .join("explorer.exe")
+            .to_string_lossy()
+            .into_owned()
+    };
+    icon_png(&source).or_else(|| icon_png(&lnk.to_string_lossy()))
+}
+
+/// "C:\…" on a drive of this PC; not "\\server\…" nor a mapped network drive.
+fn on_this_pc(path: &str) -> Result<(), Refusal> {
+    const DRIVE_REMOTE: u32 = 4;
+    if path.starts_with(r"\\") || path.starts_with("//") {
+        return Err(Refusal::Network);
+    }
+    let bytes = path.as_bytes();
+    let complete = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    if !complete {
+        return Err(Refusal::Relative);
+    }
+    let root = wide(&format!("{}:\\", char::from(bytes[0])));
+    // SAFETY: `root` is NUL-terminated and outlives the call.
+    if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == DRIVE_REMOTE {
+        return Err(Refusal::Network);
+    }
+    Ok(())
 }
 
 /// The folders where the packages of a family are installed for this user ("Claude_pzs8sxrjxfjjc" gives the folder of the version in use).
@@ -293,6 +383,70 @@ impl TaskbarPort for WindowsTaskbar {
         taskbar_dir()
     }
 
+    fn inspect(&self, path: &str, folder: bool) -> Result<(), Refusal> {
+        on_this_pc(path)?;
+        match std::fs::metadata(path) {
+            Err(_) => return Err(Refusal::Missing),
+            Ok(found) if found.is_dir() != folder => return Err(Refusal::NotAFile),
+            Ok(_) => {}
+        }
+        // a shortcut on this PC may still point at the network
+        if !folder && is_link(path) {
+            let target = read_shortcut(Path::new(path)).map(|s| s.target);
+            if target.is_some_and(|target| target.starts_with(r"\\")) {
+                return Err(Refusal::Network);
+            }
+        }
+        Ok(())
+    }
+
+    fn adopt(&self, app: &CustomApp, lnk: &Path, icon: &Path) -> PortResult<Adopted> {
+        let failed = |e: std::io::Error| PortError::Failed(e.to_string());
+        let source = Path::new(&app.path);
+        let there = source.is_file();
+        if there {
+            for file in [lnk, icon] {
+                if let Some(dir) = file.parent() {
+                    std::fs::create_dir_all(dir).map_err(failed)?;
+                }
+            }
+            if is_link(&app.path) {
+                // a copy of the person's shortcut, so what it carries (icon, "run as", app identity) comes along
+                std::fs::copy(source, lnk).map_err(failed)?;
+                if !app.args.is_empty() || !app.cwd.is_empty() {
+                    write_shortcut(lnk, None, &app.args, &app.cwd)?;
+                }
+            } else {
+                let own = source
+                    .parent()
+                    .map(|dir| dir.to_string_lossy().into_owned());
+                let folder = if app.cwd.is_empty() {
+                    own.unwrap_or_default()
+                } else {
+                    app.cwd.clone()
+                };
+                let _ = std::fs::remove_file(lnk);
+                write_shortcut(lnk, Some(&app.path), &app.args, &folder)?;
+            }
+        }
+        let shortcut = read_shortcut(lnk).map(resolved);
+        if there {
+            if let Some(png) = shortcut.as_ref().and_then(|s| shortcut_png(s, lnk)) {
+                std::fs::write(icon, png).map_err(failed)?;
+            }
+        }
+        let png = std::fs::read(icon).ok();
+        Ok(Adopted {
+            target: match shortcut {
+                Some(shortcut) => shortcut.target,
+                None if is_link(&app.path) => String::new(),
+                None => app.path.clone(),
+            },
+            has_icon: png.is_some(),
+            icon_hash: png.map(|bytes| sha1_hex(&bytes)),
+        })
+    }
+
     fn read(&self, icon_dir: &Path) -> PortResult<Vec<TaskbarItem>> {
         let Some(dir) = taskbar_dir() else {
             return Ok(Vec::new());
@@ -301,8 +455,6 @@ impl TaskbarPort for WindowsTaskbar {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             return Ok(Vec::new());
         };
-        let explorer =
-            PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default()).join("explorer.exe");
         let mut items = Vec::new();
         for entry in entries.filter_map(Result::ok) {
             let file = entry.file_name().to_string_lossy().into_owned();
@@ -316,34 +468,8 @@ impl TaskbarPort for WindowsTaskbar {
                 icon_location: String::new(),
             });
             let id = id_of(&file);
-            // a packaged app is pinned as "explorer.exe shell:AppsFolder\…": its program is what gives the icon and tells whether it is
-            // open (the shortcut itself still starts it, through Explorer)
-            let shortcut = match packaged_app(&shortcut.target, &shortcut.args)
-                .and_then(|(family, app)| packaged_program(&family, &app))
-            {
-                Some(program) => Shortcut {
-                    target: program.to_string_lossy().into_owned(),
-                    args: String::new(),
-                    ..shortcut
-                },
-                None => shortcut,
-            };
-
-            // the icon: the one the shortcut names, else the target's, else Explorer's
-            let named = expand(
-                shortcut
-                    .icon_location
-                    .rsplit_once(',')
-                    .map_or(shortcut.icon_location.as_str(), |(path, _)| path),
-            );
-            let source = if !named.is_empty() && Path::new(&named).exists() {
-                named
-            } else if !shortcut.target.is_empty() {
-                shortcut.target.clone()
-            } else {
-                explorer.to_string_lossy().into_owned()
-            };
-            let png = icon_png(&source).or_else(|| icon_png(&lnk.to_string_lossy()));
+            let shortcut = resolved(shortcut);
+            let png = shortcut_png(&shortcut, &lnk);
             let icon_hash = png.as_ref().map(|bytes| sha1_hex(bytes));
             let has_icon = match &png {
                 Some(bytes) => std::fs::write(icon_dir.join(format!("{id}.png")), bytes).is_ok(),
@@ -388,6 +514,100 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&icons);
+    }
+
+    #[test]
+    fn only_files_and_folders_of_this_pc_can_be_added() {
+        let taskbar = WindowsTaskbar;
+        let me = std::env::current_exe().unwrap();
+        let (me, folder) = (me.to_string_lossy(), std::env::temp_dir());
+        let folder = folder.to_string_lossy();
+        assert_eq!(taskbar.inspect(&me, false), Ok(()));
+        assert_eq!(taskbar.inspect(&folder, true), Ok(()));
+        for (path, as_folder, refused) in [
+            (&*me, true, Refusal::NotAFile),
+            (&*folder, false, Refusal::NotAFile),
+            (r"C:\no\such\program.exe", false, Refusal::Missing),
+            (r"program.exe", false, Refusal::Relative),
+            (r".\program.exe", false, Refusal::Relative),
+            (r"C:program.exe", false, Refusal::Relative),
+            (r"\Windows\explorer.exe", false, Refusal::Relative),
+            (r"\\server\share\program.exe", false, Refusal::Network),
+            (r"//server/share/program.exe", false, Refusal::Network),
+            (r"\\?\C:\Windows\explorer.exe", false, Refusal::Network),
+        ] {
+            assert_eq!(taskbar.inspect(path, as_folder), Err(refused), "{path}");
+        }
+    }
+
+    /// Adds a real, harmless program (a script host running a script that writes a file), starts it through Explorer as a tap does, and
+    /// finds the file: the arguments and the start folder arrived. Skipped where there is no desktop shell to start things.
+    #[test]
+    fn an_added_program_starts_with_its_arguments_in_its_folder() {
+        let host = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
+            .join(r"System32\wscript.exe");
+        // SAFETY: takes nothing and only returns a handle.
+        let desktop =
+            !unsafe { windows::Win32::UI::WindowsAndMessaging::GetShellWindow() }.is_invalid();
+        if !host.is_file() || !desktop {
+            eprintln!("skipped: no wscript.exe or no desktop shell here");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("ssd adopt {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let work = dir.join("start in");
+        std::fs::create_dir_all(&work).unwrap();
+        let script = dir.join("mark.vbs");
+        std::fs::write(
+            &script,
+            "Set f = CreateObject(\"Scripting.FileSystemObject\").CreateTextFile(\"marker.txt\", True)\r\nf.Write WScript.Arguments(0)\r\nf.Close\r\n",
+        )
+        .unwrap();
+        let app = CustomApp {
+            id: "x000000000001".into(),
+            name: "Marker".into(),
+            path: host.to_string_lossy().into_owned(),
+            args: format!("//B //Nologo \"{}\" argumento-ok", script.display()),
+            cwd: work.to_string_lossy().into_owned(),
+        };
+        let (lnk, icon) = (dir.join("app.lnk"), dir.join("app.png"));
+        let adopted = WindowsTaskbar.adopt(&app, &lnk, &icon).expect("adopted");
+        assert!(
+            adopted.target.eq_ignore_ascii_case(&app.path),
+            "{adopted:?}"
+        );
+        assert!(adopted.has_icon && std::fs::read(&icon).unwrap().starts_with(&[0x89, b'P']));
+        WindowsTaskbar
+            .launch(&lnk.to_string_lossy())
+            .expect("explorer starts");
+        let marker = work.join("marker.txt");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut written = String::new();
+        while written.is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            written = std::fs::read_to_string(&marker).unwrap_or_default();
+        }
+        assert_eq!(written, "argumento-ok", "{}", marker.display());
+
+        // a copy of a shortcut keeps its target and takes the new arguments; with the chosen file gone what was made stays
+        let chosen = dir.join("chosen.lnk");
+        std::fs::copy(&lnk, &chosen).unwrap();
+        let from_link = CustomApp {
+            id: "x000000000002".into(),
+            path: chosen.to_string_lossy().into_owned(),
+            args: String::new(),
+            cwd: String::new(),
+            ..app.clone()
+        };
+        let (copy, copy_icon) = (dir.join("copy.lnk"), dir.join("copy.png"));
+        let first = WindowsTaskbar.adopt(&from_link, &copy, &copy_icon).unwrap();
+        assert!(first.target.eq_ignore_ascii_case(&app.path), "{first:?}");
+        std::fs::remove_file(&chosen).unwrap();
+        assert_eq!(
+            WindowsTaskbar.adopt(&from_link, &copy, &copy_icon).unwrap(),
+            first
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

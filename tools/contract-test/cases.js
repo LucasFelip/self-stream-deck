@@ -20,6 +20,15 @@ const cases = [
   { name: 'request counters', method: 'GET', path: '/api/requests', status: 200, check: (r, e) => e.assert.ok(Object.keys(r.json.counts).length > 0) },
   { name: 'manager: the key of this start opens it', auth: 'manager', method: 'GET', path: '/api/manager/ping', status: 200 },
   { name: 'manager: the pairing code alone does not', method: 'GET', path: '/api/manager/ping', status: 401 },
+  { name: 'manager apps: every app, the pinned ones without a path', auth: 'manager', method: 'GET', path: '/api/manager/apps', status: 200, check: (r, e) => e.assert.ok(r.json.apps.length >= 3 && r.json.apps.every((a) => a.source === 'custom' || a.path === undefined)) },
+  // the program added is the one running these tests: a real .exe of this PC (Windows only, as the agent)
+  { name: 'manager apps: add a program', auth: 'manager', method: 'POST', path: '/api/manager/apps', body: { path: process.execPath, name: 'Contrato', args: '--version' }, status: 200, remember: 'added' },
+  { name: 'manager apps: the same again is 409', auth: 'manager', method: 'POST', path: '/api/manager/apps', body: { path: process.execPath, args: '--version' }, status: 409 },
+  { name: 'manager apps: a relative path is 400', auth: 'manager', method: 'POST', path: '/api/manager/apps', body: { path: 'node.exe' }, status: 400, check: (r, e) => e.assert.strictEqual(r.json.reason, 'relative') },
+  { name: 'manager apps: change its name', auth: 'manager', method: 'POST', path: '/api/manager/apps/{added}', body: { name: 'Contrato novo' }, status: 200 },
+  { name: 'manager apps: remove it', auth: 'manager', method: 'DELETE', path: '/api/manager/apps/{added}', status: 200 },
+  { name: 'manager apps: removing it twice is 404', auth: 'manager', method: 'DELETE', path: '/api/manager/apps/{added}', status: 404 },
+  { name: 'manager apps: the pairing code alone does not add', method: 'POST', path: '/api/manager/apps', body: { path: process.execPath }, status: 401 },
   { name: 'pair-code is the token', method: 'GET', path: '/api/pair-code', status: 200, check: (r, e) => e.assert.strictEqual(r.json.code, e.fixture.token) },
   { name: 'an unknown route is a JSON 404', method: 'GET', path: '/api/nope', status: 404, spec: false, check: (r, e) => e.assert.ok(typeof r.json.error === 'string') },
 

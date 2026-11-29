@@ -23,6 +23,8 @@ pub fn body_limit(path: &str) -> usize {
         crate::camera::MAX_FRAME
     } else if path == "/api/editor/macros" {
         128 * 1024
+    } else if path.starts_with("/api/manager/") {
+        16 * 1024
     } else if path == "/api/layout" || path.starts_with("/api/editor/") {
         64 * 1024
     } else {
@@ -92,6 +94,7 @@ pub(crate) fn error(status: StatusCode, message: &str) -> Response {
 pub(crate) fn port_error(error_: PortError) -> Response {
     match error_ {
         PortError::NotFound(message) => error(StatusCode::NOT_FOUND, &message),
+        PortError::Gone(message) => error(StatusCode::GONE, &message),
         PortError::Failed(message) => error(StatusCode::INTERNAL_SERVER_ERROR, &message),
     }
 }
@@ -114,6 +117,7 @@ pub(crate) fn table() -> Router<Arc<AppState>> {
         .merge(crate::camera::routes())
         .merge(crate::hooks::routes())
         .merge(crate::manager::routes())
+        .merge(crate::customroutes::routes())
         .merge(crate::automation::routes())
 }
 

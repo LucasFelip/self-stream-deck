@@ -395,11 +395,27 @@ const step = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
         await stop(child); // everything it had to print is out
         assert.ok(printed.split('\n').some((line) => line.includes('audit') && line.includes('/api/manager/anything')), `no audit line for the manager action: ${printed}`);
         assert.ok(!printed.includes(first) && !printed.includes(second), 'a key in the log');
+        // an added app: its path stays out of the log and of the diagnosis
+        const program = path.join(dir, 'caminho-segredo.exe');
+        fs.writeFileSync(program, 'x');
+        child = await run();
+        const third = key();
+        const added = await new Promise((resolve, reject) => {
+          const body = JSON.stringify({ path: program });
+          const req = http.request({ host: '127.0.0.1', port, path: '/api/manager/apps', method: 'POST', headers: { 'X-Manager-Key': third, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+          req.on('error', reject);
+          req.end(body);
+        });
+        assert.strictEqual(added, 200);
+        assert.match(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'), /caminho-segredo/);
+        await stop(child);
+        assert.ok(!printed.includes('caminho-segredo'), 'the path of an added app in the log');
         // a key that somehow got into the log still does not leave in the diagnosis
-        fs.writeFileSync(path.join(dir, 'server.log'), `a line with ${second}\n`);
+        fs.writeFileSync(path.join(dir, 'server.log'), `a line with ${third}\n`);
         const report = spawnSync(EXE, ['diagnose', '--data-dir', dir], { encoding: 'utf8', timeout: 90000 });
         assert.match(report.stdout, /end of the log:/);
-        assert.ok(!report.stdout.includes(second) && !report.stdout.includes(first), 'the diagnosis shows a key');
+        assert.ok(!report.stdout.includes(third) && !report.stdout.includes(second) && !report.stdout.includes(first), 'the diagnosis shows a key');
+        assert.ok(!report.stdout.includes('caminho-segredo'), 'the diagnosis shows the path of an added app');
       } finally {
         await stop(child);
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

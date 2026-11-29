@@ -70,6 +70,91 @@ paths:
         '421': { $ref: '#/components/responses/BadHost' }
         '429': { $ref: '#/components/responses/LockedOut' }
 
+  /api/manager/apps:
+    get:
+      tags: [manager]
+      operationId: managerListApps
+      summary: Every app, hidden ones too, with the file of the added ones
+      security: [{ managerKey: [] }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { type: object, required: [apps], properties: { apps: { type: array, items: { $ref: '#/components/schemas/ManagerApp' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+    post:
+      tags: [manager]
+      operationId: managerAddApp
+      summary: Add a program of this PC to the deck
+      description: >-
+        An `.exe` or `.lnk` of this PC (not on the network). The agent makes its own shortcut in the data folder, which a tap starts through
+        Explorer, without administrator rights. Up to 60 added apps.
+      security: [{ managerKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string, minLength: 1, maxLength: 259, description: the complete path of the file }
+                name: { type: string, maxLength: 40, description: left out, the name of the file }
+                args: { type: string, maxLength: 1024 }
+                cwd: { type: string, maxLength: 259, description: 'the start folder; empty or left out, the program''s own' }
+      responses:
+        '200': { description: added, content: { application/json: { schema: { type: object, required: [id], properties: { id: { type: string, pattern: '^x[0-9a-f]{12}$' } } } } } }
+        '400': { description: 'refused, with the reason', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '409': { description: 'already added with these arguments', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
+  /api/manager/apps/{id}:
+    post:
+      tags: [manager]
+      operationId: managerChangeApp
+      summary: Change the name, the arguments or the start folder of an added app
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 40 }
+                args: { type: string, maxLength: 1024 }
+                cwd: { type: string, maxLength: 259 }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '400': { description: 'refused, with the reason', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '409': { description: 'pinned to the taskbar (`taskbar`), or the same as another added app (`duplicate`)', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+    delete:
+      tags: [manager]
+      operationId: managerRemoveApp
+      summary: Remove an added app, with its shortcut, icon, place and hidden mark
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '409': { description: 'pinned to the taskbar (`taskbar`), or used by macros (`in-use`, with their names)', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
   /api/pair-code:
     get:
       tags: [system]
@@ -167,6 +252,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/CrossOrigin' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { description: 'the file of an added app is not on the PC anymore', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
   /api/mic:
     post:
@@ -1106,6 +1192,27 @@ components:
       required: [error]
       properties:
         error: { type: string }
+    ManagerApp:
+      type: object
+      required: [id, name, source, hidden, hasIcon, iconVersion, missing]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        source: { enum: [taskbar, custom], description: 'pinned to the taskbar, or added in the manager' }
+        hidden: { type: boolean }
+        hasIcon: { type: boolean }
+        iconVersion: { type: string }
+        missing: { type: boolean, description: the file of an added app is not there anymore }
+        path: { type: string, description: only the added ones }
+        args: { type: string }
+        cwd: { type: string }
+    ManagerRefusal:
+      type: object
+      required: [error, reason]
+      properties:
+        error: { type: string }
+        reason: { enum: [path, extension, relative, network, missing, not-a-file, name, args, folder, limit, duplicate, taskbar, in-use] }
+        macros: { type: array, items: { type: string }, description: 'with `in-use`, the macros that open or place the app' }
     Revision:
       type: integer
       minimum: 0

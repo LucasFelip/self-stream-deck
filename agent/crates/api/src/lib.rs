@@ -5,6 +5,7 @@ mod apps;
 mod audio;
 mod automation;
 mod camera;
+mod customroutes;
 mod editor;
 pub mod embedded;
 mod events;
@@ -79,6 +80,8 @@ pub struct AppState {
     pub art: Mutex<ArtCache>,
     /// the taskbar apps
     pub apps: Mutex<apps::AppsState>,
+    /// held while the added apps are being looked at
+    custom_sync: tokio::sync::Mutex<()>,
     /// who listens to which live topic
     pub hub: events::Hub,
     /// the phone's camera as a webcam
@@ -116,6 +119,7 @@ impl AppState {
             guard,
             host: machine_name.to_owned(),
             apps: Mutex::new(apps::AppsState::default()),
+            custom_sync: tokio::sync::Mutex::new(()),
             hub: events::Hub::default(),
             camera: Arc::new(camera::Camera::default()),
             push: Mutex::new(push),

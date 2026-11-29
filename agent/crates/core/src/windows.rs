@@ -104,6 +104,7 @@ mod tests {
             proc: Some(proc.into()),
             has_icon: true,
             icon_version: "12345678".into(),
+            file: None,
         }
     }
 
