@@ -13,7 +13,7 @@ npm run dev          # Vite em http://127.0.0.1:5173/ com /api repassado ao agen
 npm run build        # tsc + vite build -> web/dist (o agente serve em /)
 npm run gen:api      # tipos do contrato -> src/api/schema.d.ts
 npm test             # gen:api + tsc --strict + ESLint + Vitest
-npm run test:e2e     # build + testes em navegador sem tela (e2e/shell, apps, sound, pc, windows, extras, editor, camera, chrome e layout)
+npm run test:e2e     # build + testes em navegador sem tela (e2e/shell, apps, rotation, sound, pc, windows, extras, editor, camera, chrome e layout)
 ```
 
 `node tools/check.js` (na raiz) roda isso junto com o resto; `--ci`/`--full` incluem o navegador.

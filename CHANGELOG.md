@@ -8,6 +8,11 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
 
 ## [Não lançado]
 
+### Corrigido
+
+- **Girar o celular:** virar a tela enquanto o painel ainda deslizava depois de um arraste do dedo não leva mais para outra aba (voltava para Apps, por
+  exemplo). Você continua na aba em que estava, e o que vem logo em seguida (tocar numa aba, arrastar, um aviso que troca de aba) é atendido.
+
 ## [0.2.1] - 2026-11-27
 
 ### Mudado

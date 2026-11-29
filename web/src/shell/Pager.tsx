@@ -19,6 +19,17 @@ const RESIZE_DEBOUNCE_MS = 120;
 // Landscape: the rail is on the left, so the pages are stacked and swipe up / down in the rail's order. Portrait: side by side.
 const isLandscape = (): boolean => window.matchMedia('(orientation: landscape)').matches;
 
+// A turn while the browser still glides to a snap point (a finger swipe that has just let go) does not end that glide: it was aimed at the
+// old layout and goes on to move the pager, over the page restored after the turn and over whatever the person does next (a tab, another
+// swipe). The glide belongs to the pager's scroll box and ends with it; scrolling again, or switching the snap or the overflow off and on,
+// leaves it running (measured on Chromium 158). The box is gone and back within one task, so nothing is painted without it, and the lists
+// inside the pages keep their scroll position. The pager's own position is not to be trusted afterwards: scroll to the page next.
+const endGlide = (pager: HTMLElement): void => {
+  pager.style.display = 'none';
+  void pager.offsetHeight; // the browser applies the style now, not at the next frame
+  pager.style.display = '';
+};
+
 const samePages = (a: readonly PageInfo[], b: readonly PageInfo[]): boolean => a.length === b.length && a.every((page, i) => page.id === b[i]?.id && page.section === b[i]?.section);
 const sameMetrics = (a: PagerMetrics, b: PagerMetrics): boolean => (Object.keys(a) as Array<keyof PagerMetrics>).every((key) => a[key] === b[key]);
 
@@ -142,7 +153,8 @@ export function Pager({ pages: pageNodes, nav, aboveMain, children }: PagerProps
     });
     observer.observe(pager);
     const orientation = window.matchMedia('(orientation: landscape)');
-    const onOrientation = () => { keep(); measure(); };
+    // the browser reports a turn before it reports the new size, so the glide is over before the page is restored for either
+    const onOrientation = () => { endGlide(pager); keep(); measure(); };
     orientation.addEventListener('change', onOrientation);
     return () => {
       cancelAnimationFrame(frame);

@@ -2,7 +2,7 @@
 
 Data: 28/11/2026 · base: versão 0.2.1 · origem: [estudo](estudo-editor-pc.md) · situação: **em execução** desde 28/11/2026.
 
-Cada task é implementada por um agente, testada por outro e validada por um terceiro. Uma task só está **concluída** quando passa nos dois. Não existe validação geral no fim: a regressão é cobrada em toda task.
+**Modo enxuto** (a seu pedido, 29/11/2026, no lugar dos três agentes por task): a sessão principal implementa e testa cada task. Uma task está **concluída** quando os critérios têm evidência e a verificação completa passa. Não existe validação geral no fim: a regressão é cobrada em toda task.
 
 ## 1. Premissas
 
@@ -19,92 +19,51 @@ Valem se você não disser o contrário antes de começar.
 
 Fora do escopo: páginas extras, pastas, cores escolhidas à mão, aparência definida pelo PC, regras e demais ajustes do `config.json`.
 
-## 2. Papéis
+## 2. Como cada task é feita
 
-| Papel | Faz | Não faz |
-|---|---|---|
-| **Orquestrador** (a sessão principal) | escolhe a próxima task, chama os agentes, atualiza o [quadro](#7-quadro-de-andamento), faz o commit | implementar, testar, aprovar ou mudar critérios |
-| **Dev** | implementa a task, escreve os testes, atualiza contrato e documentação, entrega o relatório | aprovar o próprio trabalho, mexer em outra task, enfraquecer testes |
-| **QA** | tenta quebrar a entrega, confere cada critério com evidência, roda a regressão, pode **acrescentar** testes | alterar código de produção, aprovar com item não testado |
-| **Validador** (cliente e analista de negócios) | usa o produto como a pessoa usaria e julga se o pedido foi atendido | alterar arquivos, aprovar com base no relato do Dev ou do QA |
+| Passo | O quê |
+|---|---|
+| 1 | Implementar, com um teste para cada critério **A** que falharia sem a mudança. |
+| 2 | Conferir os critérios **T** na tela (navegador sem tela ou janela do gerenciador). |
+| 3 | Rodar `node tools/check.js --full` uma vez. |
+| 4 | Fazer o commit local, atualizar o [quadro](#7-quadro-de-andamento) e seguir para a próxima. |
 
-QA e Validador são **agentes novos a cada rodada**: recebem o texto da task, o branch e as regras deste plano, sem o raciocínio de quem implementou. O Validador sabe apenas que o QA aprovou.
-
-## 3. Fluxo
-
-```mermaid
-flowchart LR
-  P[Pendente] --> D[Dev]
-  D -->|portão do Dev| Q[QA]
-  Q -->|reprovado| D
-  Q -->|aprovado| V[Validação]
-  V -->|reprovado| D
-  V -->|aprovado, sem item H| C[Concluída: commit]
-  V -->|aprovado, com item H| H[Aguardando você]
-  H -->|confirmado| C
-  H -->|falhou| D
-```
+## 3. Regras do fluxo
 
 | Regra | Texto |
 |---|---|
-| R1 | Uma task em desenvolvimento por vez, na ordem das dependências. |
-| R2 | Reprovação volta ao Dev. Depois de qualquer mudança no código, o QA **refaz tudo** e só então o Validador volta. |
-| R3 | Não há aprovação parcial nem "com ressalvas". Item não executado conta como reprovado. |
-| R4 | Três reprovações na mesma task: ela fica **Bloqueada** e o orquestrador pergunta a você. |
-| R5 | Critério ambíguo, impossível ou errado também bloqueia. Só você muda um critério. |
-| R6 | Concluída a task, a próxima começa sem perguntar. |
-| R7 | Item **H** depende de você. A task fica *Aguardando você* e o fluxo para ali até a sua resposta (só a T08 e a T11 têm itens assim). |
-| R8 | Defeito achado numa task já concluída reprova a task atual, se ela o causou; se não, vira uma task de correção, com o mesmo fluxo, antes da próxima. |
+| R1 | Uma task por vez, na ordem das dependências. |
+| R2 | Caso raro ou defeito antigo achado no caminho vai para as [pendências](#pendências-anotadas) e não segura a task. |
+| R3 | Defeito que a própria task causou, e que a pessoa perceberia, é corrigido antes do commit. |
+| R4 | Critério impossível, ambíguo, errado ou que não passe é levado a você. Só você muda um critério. |
+| R5 | Quando houver algo visível, você recebe o que conferir na tela; o trabalho continua e o que você apontar vira correção. |
+| R6 | Item **H** depende de você: o fluxo para ali até a sua resposta (só a T08 e a T11 têm itens assim). |
 
 ### Como cada critério é verificado
 
-| Marca | Significa | Evidência exigida |
+| Marca | Significa | Evidência |
 |---|---|---|
-| **A** | teste automatizado | nome do teste, comando, código de saída e trecho da saída |
-| **T** | agente usando a tela (navegador sem tela ou janela do gerenciador pelo protocolo de depuração) | passos e capturas |
-| **H** | exige você: arrastar do Explorer, instalar o MSI, aceitar o UAC, usar o celular | sua confirmação, com o passo a passo dado pelo orquestrador |
+| **A** | teste automatizado | nome do teste, comando e resultado |
+| **T** | uso da tela (navegador sem tela ou janela do gerenciador pelo protocolo de depuração) | passos e capturas |
+| **H** | exige você: arrastar do Explorer, instalar o MSI, aceitar o UAC, usar o celular | sua confirmação, com o passo a passo |
 
-Agentes não marcam um item **H** como aprovado. Na T08, se você autorizar o controle do computador, o seletor e o arrastar podem ser conferidos pelos agentes e passam a contar como **T**.
+Um item **H** nunca é marcado como aprovado sem você. Na T08, se você autorizar o controle do computador, o seletor e o arrastar passam a contar como **T**.
 
 ## 4. Regras de validação
 
-### Pré-voo (antes da T01)
+As mudanças locais que já existiam (`.gitignore`, `.ignore`) não entram em nenhum commit do plano.
 
-`node tools/check.js --full` precisa passar na base. Se falhar, nada começa e você é avisado. As mudanças locais que já existiam (`.gitignore`, `.ignore`) não entram em nenhum commit do plano.
+### Antes do commit
 
-### Portão do Dev
-
-| # | Para entregar ao QA |
+| # | Precisa valer |
 |---|---|
 | D1 | `node tools/check.js --full` passa. |
 | D2 | Cada critério **A** da task tem um teste que falharia sem a mudança. |
 | D3 | Rota nova ou alterada: primeiro em [openapi.yaml](../contracts/openapi.yaml), depois `npm run gen:api`, com casos em `tools/contract-test/cases.js`. |
-| D4 | Convenções do [CONTRIBUTING](../CONTRIBUTING.md): código em inglês, textos em português, Windows atrás de uma porta com `Fake*`, `unsafe` comentado. |
+| D4 | Convenções do [CONTRIBUTING](../CONTRIBUTING.md): código em inglês, textos em português sem jargão, Windows atrás de uma porta com `Fake*`, `unsafe` comentado. |
 | D5 | O que a pessoa percebe entra no [CHANGELOG](../CHANGELOG.md) e na documentação afetada. |
-| D6 | Dependência nova passa em `cargo deny check` e `npm audit --omit=dev`, e é justificada no relatório. |
-| D7 | O diff contém só o que a task pede. |
-
-### Portão do QA
-
-| # | Para aprovar |
-|---|---|
-| Q1 | Partindo do branch da task, compila o painel e o agente e roda `node tools/check.js --full`. |
-| Q2 | Todos os critérios da task conferidos um a um, com a evidência da marca. |
-| Q3 | Casos negativos além dos escritos: entrada vazia, enorme, repetida, inválida, sem permissão, agente reiniciado no meio. |
-| Q4 | Regressão: os testes de todas as tasks anteriores continuam passando, sem `skip` novo, teste apagado ou asserção afrouxada. |
-| Q5 | [Invariantes de segurança](#invariantes-de-segurança) conferidos. |
-| Q6 | Todo defeito relatado tem passos para reproduzir, resultado esperado e obtido. |
-
-### Portão do Validador
-
-| # | Para aprovar |
-|---|---|
-| V1 | Cumpre o roteiro **Validação** da task pela tela, sem ler o código. Onde a tela ainda não existe (T05 e T06), faz os pedidos descritos no contrato e confere o resultado no "celular". |
-| V2 | O resultado atende ao pedido original, não só à letra do critério. |
-| V3 | Textos em português do Brasil, sem jargão; erros dizem o que aconteceu e o que fazer. |
-| V4 | Ação destrutiva pede confirmação; nada se perde sem aviso. |
-| V5 | A mudança feita no PC aparece no celular, sem recarregar à mão. |
-| V6 | Utilizável: janela de 1280×720 sem corte; celular em 915×412 e 412×915. |
+| D6 | Dependência nova passa em `cargo deny check` e `npm audit --omit=dev`, e é justificada no commit. |
+| D7 | O diff contém só o que a task pede; nenhum teste apagado, afrouxado ou pulado. |
 
 ### Invariantes de segurança
 
@@ -119,7 +78,7 @@ Agentes não marcam um item **H** como aprovado. Na T08, se você autorizar o co
 
 ### Segurança do ambiente de teste
 
-Há um agente de verdade instalado neste PC. Todo agente do plano:
+Há um agente de verdade instalado neste PC. Todo teste do plano:
 
 - usa `--fake-platform`, `--data-dir` temporário, portas 7890 a 7899 e `SSD_NO_FIREWALL=1`;
 - não toca em `%APPDATA%\SelfStreamDeck`, na porta 7878, na tarefa agendada nem no firewall;
@@ -132,6 +91,7 @@ Há um agente de verdade instalado neste PC. Todo agente do plano:
 | Task | Entrega | Depende de |
 |---|---|---|
 | T00 | Correção: girar a tela mantém a página | — |
+| T00B | Correção: arrastar de lado troca de aba | T00 |
 | T01 | Celular atualiza sozinho | T00 |
 | T02 | Aviso de edição conflitante | T01 |
 | T03 | Janela do gerenciador | T01 |
@@ -148,7 +108,7 @@ Os nomes de rotas abaixo são a proposta; o contrato é a palavra final, desde q
 
 ### T00 · Correção: girar a tela mantém a página
 
-Criada pela regra R8, a seu pedido. No pré-voo, o teste de navegador da página Apps falhou uma vez: depois de girar de paisagem para retrato, o painel estava em Apps e não em Janelas (`web/e2e/apps.e2e.cjs`, teste das páginas empilhadas). Não se sabe se a falha é do teste ou do painel.
+Criada a seu pedido. Na verificação feita antes de começar, o teste de navegador da página Apps falhou uma vez: depois de girar de paisagem para retrato, o painel estava em Apps e não em Janelas (`web/e2e/apps.e2e.cjs`, teste das páginas empilhadas). Não se sabe se a falha é do teste ou do painel.
 Onde: `web/`.
 
 | Critério | Dado / quando / então | Marca |
@@ -160,6 +120,22 @@ Onde: `web/`.
 | T00.5 | `node tools/check.js --full` passa. | A |
 
 **Validação:** no "celular", girar a tela em cada aba, parado e no meio de uma troca, e confirmar que a pessoa continua onde estava.
+
+### T00B · Correção: arrastar de lado troca de aba
+
+**Adiada em 29/11/2026** (modo enxuto): não segura as demais. Criada em 28/11/2026, a seu pedido. O defeito já existia na base e foi relatado durante a T00: com o celular em pé, arrastar de lado em Som, em Energia, na lista de Janelas e nos cartões de PC muitas vezes não troca de aba, e em alguns casos o arraste para trás saiu do painel. A causa ainda não está confirmada.
+Onde: `web/`.
+
+| Critério | Dado / quando / então | Marca |
+|---|---|---|
+| T00B.1 | O defeito é reproduzido antes da mudança e a causa é identificada; há um teste que falha sem a correção. | A |
+| T00B.2 | Em 412×915, em cada uma das cinco abas, arrastar de lado sobre o conteúdo (inclusive listas e cartões) leva à aba vizinha. | A, T |
+| T00B.3 | Controles que usam o próprio arraste lateral (como os de volume) continuam ajustando, sem trocar de aba. | A, T |
+| T00B.4 | Arrastar para além da primeira ou da última aba não sai do painel nem volta no histórico. | A, T |
+| T00B.5 | Rolar listas, arrumar teclas, o arraste entre abas em 915×412 e o giro de tela (T00) continuam como antes, sem testes enfraquecidos. | A, T |
+| T00B.6 | `node tools/check.js --full` passa. | A |
+
+**Validação:** no "celular", em pé e deitado, passar por todas as abas só arrastando, mexer no volume e rolar listas, sem ficar preso nem sair do painel.
 
 ### T01 · Celular atualiza sozinho
 
@@ -197,7 +173,7 @@ Onde: crate novo, `agent/Cargo.toml`, CI.
 
 | Critério | Dado / quando / então | Marca |
 |---|---|---|
-| T03.1 | Compila nos alvos `x86_64-pc-windows-gnu` e `-msvc`; arquivos extras necessários (como uma DLL do WebView2) são listados no relatório. Sem o alvo no PC, o QA reprova ou pede a você. | A |
+| T03.1 | Compila nos alvos `x86_64-pc-windows-gnu` e `-msvc`; arquivos extras necessários (como uma DLL do WebView2) são listados no relatório. Sem o alvo no PC, você é avisado. | A |
 | T03.2 | O job de Linux do CI continua sem depender do crate. | A |
 | T03.3 | `ssd-manager --data-dir DIR` lê porta e token dali e mostra o painel em menos de 5 s. | T |
 | T03.4 | Agente parado: tela explicando, com *Tentar de novo*; quando ele sobe, carrega sem reabrir a janela. | T |
@@ -344,52 +320,32 @@ Onde: [ssd.wxs](../agent/scripts/msi/ssd.wxs), `agent/scripts`, `agent/tray.rs`,
 
 **Validação:** seguir o guia de instalação como um usuário novo e conferir que ele basta.
 
-## 6. Relatórios
+## 6. Commit e branches
 
-```text
-DEV · TNN · rodada N
-Branch: ...            Arquivos alterados: ...
-Critério → como foi atendido → teste
-node tools/check.js --full: saída final
-Dependências novas: ...   Riscos ou pendências: ...
-
-QA · TNN · rodada N · APROVADO | REPROVADO
-Critério → passou/falhou → evidência
-Casos negativos tentados: ...
-Regressão: ...         Segurança S1–S6: ...
-Defeitos: passos · esperado · obtido
-
-VALIDAÇÃO · TNN · rodada N · APROVADO | REPROVADO
-Roteiro executado: passos e capturas
-V1–V6 → ok/falhou
-O que impede a aprovação, em linguagem de usuário: ...
-```
-
-### Instruções dos agentes
-
-| Agente | Instrução base (o orquestrador anexa a task) |
-|---|---|
-| Dev | "Implemente apenas a task TNN de `docs/plano-gerenciador.md`. Siga o portão do Dev, os invariantes e a segurança do ambiente. Não faça commit. Devolva o relatório DEV. Se um critério for impossível ou ambíguo, pare e explique." |
-| QA | "Você é o QA da task TNN. Não confie em relatos: compile, execute e tente quebrar. Siga o portão do QA. Não altere código de produção. Devolva APROVADO ou REPROVADO com evidências." |
-| Validador | "Você é o cliente e analista de negócios da task TNN. Use o produto pela tela, siga o roteiro de validação e o portão do Validador. Não leia o código nem altere arquivos. Devolva APROVADO ou REPROVADO." |
-
-### Commit e branches
-
-Aprovada a task, o orquestrador faz um commit (`feat(escopo): …`, sem coautoria) num branch `feat/gerenciador-tNN-nome`, criado sobre o branch da task concluída antes dela (o da T01 parte da `main`). Push e PR (um por branch, como manda o [CONTRIBUTING](../CONTRIBUTING.md)) aguardam seu pedido.
+Concluída a task, um commit (`feat(escopo): …`, sem coautoria) num branch `feat/gerenciador-tNN-nome` (`fix/…` nas correções), criado sobre o branch da
+task concluída antes dela (o da T00 parte da `main`). Push e PR (um por branch, como manda o [CONTRIBUTING](../CONTRIBUTING.md)) aguardam seu pedido.
 
 ## 7. Quadro de andamento
 
-| Task | Estado | Rodadas | QA | Validação | Itens H | Commit |
-|---|---|---|---|---|---|---|
-| T00 | Dev | 1 | | | — | |
-| T01 | Pendente | | | | — | |
-| T02 | Pendente | | | | — | |
-| T03 | Pendente | | | | — | |
-| T04 | Pendente | | | | — | |
-| T05 | Pendente | | | | — | |
-| T06 | Pendente | | | | — | |
-| T07 | Pendente | | | | — | |
-| T08 | Pendente | | | | T08.1, T08.2 | |
-| T09 | Pendente | | | | — | |
-| T10 | Pendente | | | | — | |
-| T11 | Pendente | | | | T11.2–T11.4, T11.6, T11.7 | |
+| Task | Estado | Verificação | Itens H | Commit |
+|---|---|---|---|---|
+| T00 | Concluída (29/11) | `check --full` ok; cenário original 30/30 (não repetido sob carga, e `apps.e2e.cjs` não repetido 5 vezes) | — | `fix/gerenciador-t00-giro-de-tela` |
+| T00B | Adiada | | — | |
+| T01 | Pendente | | — | |
+| T02 | Pendente | | — | |
+| T03 | Pendente | | — | |
+| T04 | Pendente | | — | |
+| T05 | Pendente | | — | |
+| T06 | Pendente | | — | |
+| T07 | Pendente | | — | |
+| T08 | Pendente | | T08.1, T08.2 | |
+| T09 | Pendente | | — | |
+| T10 | Pendente | | — | |
+| T11 | Pendente | | T11.2–T11.4, T11.6, T11.7 | |
+
+### Pendências anotadas
+
+| Origem | O quê |
+|---|---|
+| T00B | Com o celular em pé, arrastar de lado em Som, Energia, listas e cartões muitas vezes não troca de aba e pode sair do painel (defeito antigo). |
+| T00 | Nada do giro de tela foi conferido num celular real. |
