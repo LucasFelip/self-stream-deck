@@ -200,14 +200,15 @@ impl Config {
 
     /// What the in-app editor may change; the token and every other key stay as they are. Nothing is written when the change is refused.
     pub fn update(&mut self, patch: &Map<String, Value>) -> Result<(), ConfigError> {
-        // `customApps` is written by the manager's routes only
-        const EDITABLE: [&str; 6] = [
+        // `customApps` and `appOverrides` are written by the manager's routes only
+        const EDITABLE: [&str; 7] = [
             "shortcuts",
             "macros",
             "hidden",
             "tileOrder",
             "rules",
             "customApps",
+            "appOverrides",
         ];
         let mut next = self.values.clone();
         for key in EDITABLE {
@@ -219,7 +220,7 @@ impl Config {
                         next.insert(key.into(), value.clone());
                     }
                     ("shortcuts" | "macros" | "hidden" | "customApps", Value::Array(_))
-                    | ("tileOrder", Value::Object(_)) => {
+                    | ("tileOrder" | "appOverrides", Value::Object(_)) => {
                         next.insert(key.into(), value.clone());
                     }
                     _ => return Err(ConfigError::Invalid(format!("{key} has the wrong type"))),

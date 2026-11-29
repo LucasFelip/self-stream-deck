@@ -80,6 +80,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/manager/apps/{id}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A name of the person's own for any app, pinned or added */
+        post: operations["managerRenameApp"];
+        /** Give the app its original name back */
+        delete: operations["managerRestoreAppName"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/manager/apps/{id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A picture of the person's own for any app
+         * @description A whole PNG of up to 256x256 pixels and 256 KB, as the body. Anything else is refused and nothing is written.
+         */
+        post: operations["managerSetAppIcon"];
+        /** Give the app its original picture back */
+        delete: operations["managerRestoreAppIcon"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair-code": {
         parameters: {
             query?: never;
@@ -1113,6 +1152,10 @@ export interface components {
             iconVersion: string;
             /** @description the file of an added app is not there anymore */
             missing: boolean;
+            /** @description what the name goes back to */
+            originalName: string;
+            renamed: boolean;
+            ownIcon: boolean;
             /** @description only the added ones */
             path?: string;
             args?: string;
@@ -1121,7 +1164,7 @@ export interface components {
         ManagerRefusal: {
             error: string;
             /** @enum {unknown} */
-            reason: "path" | "extension" | "relative" | "network" | "missing" | "not-a-file" | "name" | "args" | "folder" | "limit" | "duplicate" | "taskbar" | "in-use";
+            reason: "path" | "extension" | "relative" | "network" | "missing" | "not-a-file" | "name" | "args" | "folder" | "limit" | "duplicate" | "taskbar" | "in-use" | "icon";
             /** @description with `in-use`, the macros that open or place the app */
             macros?: string[];
         };
@@ -1970,6 +2013,144 @@ export interface operations {
                     "application/json": components["schemas"]["ManagerRefusal"];
                 };
             };
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerRenameApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description refused, with the reason */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["TooLarge"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerRestoreAppName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerSetAppIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/png": string;
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description not such a picture (`icon`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["TooLarge"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerRestoreAppIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
             421: components["responses"]["BadHost"];
             429: components["responses"]["LockedOut"];
         };

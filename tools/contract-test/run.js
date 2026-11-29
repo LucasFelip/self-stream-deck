@@ -114,6 +114,8 @@ const EXE = process.env.SSD_AGENT_EXE || path.join(ROOT, 'agent', 'target', 'rel
 const WEB = path.join(ROOT, 'web', 'dist');
 const JPEG = fs.readFileSync(path.join(ROOT, 'agent', 'crates', 'api', 'assets', 'nosignal.jpg'));
 const WEBHOOK_KEY = 'contract-webhook-key-0123456789ab';
+// a whole 1x1 PNG, for the picture of an app
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function startAgent(port, overrides) {
@@ -220,7 +222,7 @@ async function runCase(c, targets, env, canOs) {
     const second = c.concurrentWith && (async () => { await new Promise((r) => setTimeout(r, 50)); return null; })();
     const first = c.concurrentWith ? request(target.url, target.token, { method: c.concurrentWith.method, path: c.concurrentWith.path }) : null;
     if (second) await second;
-    const res = await request(target.url, target.token, c.rawBody === 'JPEG' ? { ...c, rawBody: JPEG } : c);
+    const res = await request(target.url, target.token, c.rawBody === 'JPEG' ? { ...c, rawBody: JPEG } : c.rawBody === 'PNG' ? { ...c, rawBody: PNG } : c);
     const firstRes = first ? await first : null;
 
     if (c.orClosed && res.status === 'closed') { ok(`${c.name} (connection closed)`); return; }

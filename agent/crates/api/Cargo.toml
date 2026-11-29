@@ -20,4 +20,5 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tracing = "0.1"
 
 [dev-dependencies]
+png = "0.18"
 tower = { version = "0.5", features = ["util"] }

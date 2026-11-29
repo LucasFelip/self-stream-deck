@@ -336,7 +336,7 @@ task concluída antes dela (o da T00 parte da `main`). Push e PR (um por branch,
 | T03 | Concluída (29/11) | `check --full` ok; critérios conferidos na janela real (build de depuração) e na de release; MSVC só com `cargo check` (sem Visual Studio aqui); no GNU precisa da `WebView2Loader.dll` ao lado | — | `feat/gerenciador-t03-janela` |
 | T04 | Concluída (29/11) | `check --full` ok; permissão e reinício do agente conferidos na janela real | — | `feat/gerenciador-t04-chave` |
 | T05 | Concluída (29/11) | `check --full` ok; programa real aberto pelo Explorer no teste do adaptador; no navegador em tamanho de celular o app aparece e some em menos de 0,3 s | — | `feat/gerenciador-t05-apps` |
-| T06 | Pendente | | — | |
+| T06 | Concluída (29/11) | `check --full` ok na 2ª vez (na 1ª falhou um teste de navegador da T02, que tocava antes de a tecla existir; a espera foi corrigida); troca vista no celular em menos de 0,5 s | — | `feat/gerenciador-t06-nome-imagem` |
 | T07 | Pendente | | — | |
 | T08 | Pendente | | T08.1, T08.2 | |
 | T09 | Pendente | | — | |

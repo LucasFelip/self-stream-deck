@@ -23,6 +23,8 @@ pub fn body_limit(path: &str) -> usize {
         crate::camera::MAX_FRAME
     } else if path == "/api/editor/macros" {
         128 * 1024
+    } else if path.starts_with("/api/manager/apps/") && path.ends_with("/icon") {
+        crate::customroutes::ICON_BODY
     } else if path.starts_with("/api/manager/") {
         16 * 1024
     } else if path == "/api/layout" || path.starts_with("/api/editor/") {

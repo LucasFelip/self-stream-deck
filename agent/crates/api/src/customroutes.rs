@@ -1,5 +1,6 @@
-//! `/api/manager/apps`: the manager lists the apps, adds a program, changes it and removes it. The access rules are in `access::guard`
-//! (this PC only, the manager's key); what an entry may be, in `ssd_core::custom`. These are the only answers that carry file paths.
+//! `/api/manager/apps`: the manager lists the apps, adds a program, changes it and removes it, and gives any app a name or a picture of
+//! the person's own. The access rules are in `access::guard` (this PC only, the manager's key); what may be kept, in `ssd_core::custom`
+//! and `ssd_core::overrides`. These are the only answers that carry file paths.
 #![allow(clippy::result_large_err)] // the Err of a route step is the whole HTTP answer to send
 use std::path::Path;
 use std::sync::Arc;
@@ -12,7 +13,9 @@ use serde_json::{json, Map, Value};
 use ssd_core::config::Config;
 use ssd_core::custom::{self, CustomApp, Refusal, MAX_APPS};
 use ssd_core::macros::macro_list;
+use ssd_core::overrides::{is_icon, MAX_ICON_BYTES};
 use ssd_core::ports::TaskbarPort;
+use ssd_core::sha1::sha1_hex;
 use ssd_core::sync::Locked;
 
 use crate::routes::{error, not_found, Call};
@@ -127,12 +130,20 @@ async fn list(call: Call) -> Response {
     }
     let hidden = apps::hidden(state);
     let added = state.apps.locked().custom.clone();
+    let (own, _) = apps::overrides_of(state);
+    let originals = apps::originals(state);
     let apps: Vec<Value> = apps::all(state)
         .iter()
         .map(|app| {
+            let mine = own.get(&app.id).cloned().unwrap_or_default();
+            let original = originals
+                .iter()
+                .find(|original| original.id == app.id)
+                .map_or(app.name.as_str(), |original| original.name.as_str());
             let mut entry = json!({
                 "id": app.id, "name": app.name, "source": "taskbar", "hidden": hidden.contains(&app.id),
                 "hasIcon": app.has_icon, "iconVersion": app.icon_version, "missing": apps::is_missing(app),
+                "originalName": original, "renamed": mine.name.is_some(), "ownIcon": mine.icon.is_some(),
             });
             if let Some(own) = added.iter().find(|own| own.app.id == app.id) {
                 entry["source"] = json!("custom");
@@ -335,6 +346,11 @@ async fn remove_app(state: &Arc<AppState>, id: &str) -> Result<Response, Respons
                 .collect();
             patch.insert("tileOrder".into(), Value::Object(order));
         }
+        if let Some(Value::Object(own)) = config.get("appOverrides") {
+            let mut own = own.clone();
+            own.remove(id);
+            patch.insert("appOverrides".into(), Value::Object(own));
+        }
         write(&mut config, patch)?;
         config.dir().to_owned()
     };
@@ -342,6 +358,7 @@ async fn remove_app(state: &Arc<AppState>, id: &str) -> Result<Response, Respons
     for file in [
         apps::shortcut_of(&folder, id),
         Path::new(&folder).join("icons").join(format!("{id}.png")),
+        apps::own_icon(&folder, id),
     ] {
         let _ = std::fs::remove_file(file);
     }
@@ -349,11 +366,148 @@ async fn remove_app(state: &Arc<AppState>, id: &str) -> Result<Response, Respons
     Ok(json(StatusCode::OK, json!({ "ok": true })))
 }
 
+// ---- a name and a picture of the person's own ---------------------------------------------------------------------------------------
+
+/// Sets (`Some`) or takes away (`None`) one field of an app's override; an entry left with nothing goes.
+fn set_override(
+    config: &mut Config,
+    id: &str,
+    key: &str,
+    value: Option<String>,
+) -> Result<(), Response> {
+    let mut all = config
+        .get("appOverrides")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut entry = all
+        .get(id)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    match value {
+        Some(value) => entry.insert(key.into(), Value::String(value)),
+        None => entry.remove(key),
+    };
+    if entry.is_empty() {
+        all.remove(id);
+    } else {
+        all.insert(id.into(), Value::Object(entry));
+    }
+    let mut patch = Map::new();
+    patch.insert("appOverrides".into(), Value::Object(all));
+    write(config, patch)
+}
+
+/// The app named in `/api/manager/apps/{id}/…`, when there is one.
+fn known(call: &Call, field: &str) -> Result<String, Response> {
+    taskbar_of(&call.state)?;
+    let id = id_of(call)
+        .strip_suffix(field)
+        .and_then(|id| id.strip_suffix('/'))
+        .unwrap_or_default();
+    apps::originals(&call.state)
+        .iter()
+        .find(|app| app.id == id)
+        .map(|app| app.id.clone())
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "unknown app"))
+}
+
+/// The list changed for the panels: their keys have another name or picture.
+fn shown_again(state: &Arc<AppState>) -> Response {
+    state.apps.locked().rev += 1;
+    crate::hooks::reload_panels(state);
+    json(StatusCode::OK, json!({ "ok": true }))
+}
+
+fn store_override(
+    call: &Call,
+    id: &str,
+    key: &str,
+    value: Option<String>,
+) -> Result<Response, Response> {
+    set_override(&mut call.state.config.locked(), id, key, value)?;
+    Ok(shown_again(&call.state))
+}
+
+async fn rename(call: Call) -> Response {
+    let done = || {
+        let id = known(&call, "name")?;
+        let request = object(&call.body)?;
+        let name = field(&request, "name", Refusal::Name)?.ok_or_else(|| refused(Refusal::Name))?;
+        let name = custom::check_name(name).map_err(refused)?;
+        store_override(&call, &id, "name", Some(name))
+    };
+    done().unwrap_or_else(|response| response)
+}
+
+async fn original_name(call: Call) -> Response {
+    known(&call, "name")
+        .and_then(|id| store_override(&call, &id, "name", None))
+        .unwrap_or_else(|response| response)
+}
+
+async fn picture(call: Call) -> Response {
+    let done = || {
+        let id = known(&call, "icon")?;
+        if !is_icon(&call.body) {
+            return Err(json(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "the picture is a whole PNG of up to 256x256 pixels and 256 KB", "reason": "icon" }),
+            ));
+        }
+        let mut config = call.state.config.locked();
+        let file = apps::own_icon(config.dir(), &id);
+        // written beside and moved in: a panel never reads half a picture
+        let written = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| {
+                let temporary = file.with_extension("tmp");
+                std::fs::write(&temporary, &call.body)?;
+                std::fs::rename(&temporary, &file)
+            });
+        if let Err(problem) = written {
+            tracing::warn!(id, "could not save the picture of an app: {problem}");
+            return Err(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the picture could not be saved on the PC",
+            ));
+        }
+        set_override(&mut config, &id, "icon", Some(sha1_hex(&call.body)))?;
+        drop(config);
+        Ok(shown_again(&call.state))
+    };
+    done().unwrap_or_else(|response| response)
+}
+
+async fn original_picture(call: Call) -> Response {
+    let done = || {
+        let id = known(&call, "icon")?;
+        let answer = store_override(&call, &id, "icon", None)?;
+        let file = apps::own_icon(call.state.config.locked().dir(), &id);
+        let _ = std::fs::remove_file(file);
+        Ok(answer)
+    };
+    done().unwrap_or_else(|response: Response| response)
+}
+
+/// A picture may be over the limit by a little and still be answered with why; far over it is not read at all.
+pub(crate) const ICON_BODY: usize = 2 * MAX_ICON_BYTES;
+
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/manager/apps", get(list).post(add).fallback(not_found))
         .route(
             "/api/manager/apps/{id}",
             post(change).delete(remove).fallback(not_found),
+        )
+        .route(
+            "/api/manager/apps/{id}/name",
+            post(rename).delete(original_name).fallback(not_found),
+        )
+        .route(
+            "/api/manager/apps/{id}/icon",
+            post(picture).delete(original_picture).fallback(not_found),
         )
 }

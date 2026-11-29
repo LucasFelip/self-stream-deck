@@ -15,6 +15,8 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
   renovada a cada início do programa, que o celular não tem, e mostra se está conectada.
 - **Programas fora da barra de tarefas:** o gerenciador pode acrescentar um `.exe` ou `.lnk` deste PC ao painel, mudar e remover (a tela para isso
   ainda está por vir). O celular mostra o botão com nome e ícone e nunca recebe o caminho do arquivo.
+- **Nome e imagem dos apps:** o gerenciador pode dar a qualquer app um nome e uma imagem (PNG) à sua escolha e voltar ao original; o painel mostra
+  a troca na hora, em todo lugar onde o app aparece.
 
 ### Mudado
 

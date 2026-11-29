@@ -6,6 +6,7 @@
 //! - `media`: what is shown of the media sessions (names, art type, art cache)
 //! - `taskbar`: the pinned apps (names, duplicates, order, cache) and `sha1` for their ids
 //! - `custom`: the apps added in the manager (what an entry may be)
+//! - `overrides`: a name or a picture of the person's own over an app's
 //! - `windows`: which windows the Janelas page shows
 //! - `power`: the power actions and what the Energia page shows
 //! - `notices`: which notifications the deck shows
@@ -22,6 +23,7 @@ pub mod keys;
 pub mod macros;
 pub mod media;
 pub mod notices;
+pub mod overrides;
 pub mod ports;
 pub mod power;
 pub mod push;

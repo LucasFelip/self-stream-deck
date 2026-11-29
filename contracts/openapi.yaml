@@ -155,6 +155,81 @@ paths:
         '421': { $ref: '#/components/responses/BadHost' }
         '429': { $ref: '#/components/responses/LockedOut' }
 
+  /api/manager/apps/{id}/name:
+    post:
+      tags: [manager]
+      operationId: managerRenameApp
+      summary: A name of the person's own for any app, pinned or added
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 40 }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '400': { description: 'refused, with the reason', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+    delete:
+      tags: [manager]
+      operationId: managerRestoreAppName
+      summary: Give the app its original name back
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
+  /api/manager/apps/{id}/icon:
+    post:
+      tags: [manager]
+      operationId: managerSetAppIcon
+      summary: A picture of the person's own for any app
+      description: A whole PNG of up to 256x256 pixels and 256 KB, as the body. Anything else is refused and nothing is written.
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, format: binary }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '400': { description: 'not such a picture (`icon`)', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+    delete:
+      tags: [manager]
+      operationId: managerRestoreAppIcon
+      summary: Give the app its original picture back
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
   /api/pair-code:
     get:
       tags: [system]
@@ -1194,7 +1269,7 @@ components:
         error: { type: string }
     ManagerApp:
       type: object
-      required: [id, name, source, hidden, hasIcon, iconVersion, missing]
+      required: [id, name, source, hidden, hasIcon, iconVersion, missing, originalName, renamed, ownIcon]
       properties:
         id: { type: string }
         name: { type: string }
@@ -1203,6 +1278,9 @@ components:
         hasIcon: { type: boolean }
         iconVersion: { type: string }
         missing: { type: boolean, description: the file of an added app is not there anymore }
+        originalName: { type: string, description: what the name goes back to }
+        renamed: { type: boolean }
+        ownIcon: { type: boolean }
         path: { type: string, description: only the added ones }
         args: { type: string }
         cwd: { type: string }
@@ -1211,7 +1289,7 @@ components:
       required: [error, reason]
       properties:
         error: { type: string }
-        reason: { enum: [path, extension, relative, network, missing, not-a-file, name, args, folder, limit, duplicate, taskbar, in-use] }
+        reason: { enum: [path, extension, relative, network, missing, not-a-file, name, args, folder, limit, duplicate, taskbar, in-use, icon] }
         macros: { type: array, items: { type: string }, description: 'with `in-use`, the macros that open or place the app' }
     Revision:
       type: integer

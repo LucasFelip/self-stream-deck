@@ -262,6 +262,7 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
       const sheetOpen = `Boolean(document.querySelector('#modal-root .sheet #ed-reload'))`;
       const name = `document.querySelector('.ed-form input.ed-input')?.value`;
       try {
+        await page.waitFor(`document.querySelector('.tile[data-key="m:foco"]')`, 'the macro key');
         await menuEdit(page);
         await tapUntil(page, '.tile[data-key="m:foco"]', `!document.querySelector('.editor-page').closest('.overlay').hidden`, 'the editor');
         await page.waitFor(`${name} === 'Foco'`, 'the form');

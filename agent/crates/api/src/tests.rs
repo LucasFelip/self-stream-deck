@@ -2616,3 +2616,273 @@ async fn a_broken_custom_apps_list_leaves_the_agent_up_with_the_good_entries() {
         }
     }
 }
+
+// ---- a name and a picture of the person's own
+
+fn picture(width: u32, shade: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, width);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&vec![shade; (width * width * 3) as usize])
+            .unwrap();
+    }
+    out
+}
+
+impl Manager {
+    async fn upload(&self, id: &str, bytes: Vec<u8>) -> StatusCode {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/manager/apps/{id}/icon"))
+            .header("host", "127.0.0.1:7878")
+            .header("x-manager-key", key_in(&self.state))
+            .header("content-type", "image/png")
+            .body(Body::from(bytes))
+            .unwrap();
+        self.app.clone().oneshot(request).await.unwrap().status()
+    }
+
+    /// The name, the icon version and the icon's bytes the phone gets for an app.
+    async fn seen(&self, id: &str) -> (String, String, Vec<u8>) {
+        let apps = self.phone("/api/apps").await;
+        let app = apps["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap()
+            .clone();
+        let version = app["iconVersion"].as_str().unwrap().to_owned();
+        let uri = format!("/api/icon/{id}?v={version}");
+        let icon = call(&self.app, "GET", &uri, &[("x-token", "tok")]).await;
+        let bytes = axum::body::to_bytes(icon.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            app["name"].as_str().unwrap().to_owned(),
+            version,
+            bytes.to_vec(),
+        )
+    }
+
+    async fn listed(&self, id: &str) -> serde_json::Value {
+        let (_, list) = self
+            .ask("GET", "/api/manager/apps", serde_json::Value::Null)
+            .await;
+        list["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap()
+            .clone()
+    }
+}
+
+#[tokio::test]
+async fn a_pinned_and_an_added_app_take_a_name_and_a_picture_and_give_the_originals_back() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let pinned = m.keys().await[0].0.clone();
+    let path = m.file("terminal.exe");
+    let added = m
+        .added(serde_json::json!({ "path": path, "name": "Original" }))
+        .await;
+    for id in [pinned, added] {
+        let (name, version, icon) = m.seen(&id).await;
+        let rev = m.phone("/api/state").await["appsRev"].as_u64().unwrap();
+        let uri = format!("/api/manager/apps/{id}/name");
+        let (status, answer) = m
+            .ask(
+                "POST",
+                &uri,
+                serde_json::json!({ "name": "  Do meu jeito " }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let mine = picture(64, 200);
+        assert_eq!(m.upload(&id, mine.clone()).await, StatusCode::OK);
+        assert_eq!(events(&m.state).last().unwrap().0, "refresh");
+        assert!(m.phone("/api/state").await["appsRev"].as_u64().unwrap() > rev);
+        let (new_name, new_version, new_icon) = m.seen(&id).await;
+        assert_eq!(new_name, "Do meu jeito");
+        assert_ne!(
+            new_version, version,
+            "the address of the icon changes with the picture"
+        );
+        assert_eq!(new_icon, mine);
+        // another picture, another address
+        assert_eq!(m.upload(&id, picture(32, 10)).await, StatusCode::OK);
+        assert_ne!(m.seen(&id).await.1, new_version);
+
+        let entry = m.listed(&id).await;
+        assert_eq!(
+            (
+                &entry["name"],
+                &entry["originalName"],
+                &entry["renamed"],
+                &entry["ownIcon"]
+            ),
+            (
+                &serde_json::json!("Do meu jeito"),
+                &serde_json::json!(name),
+                &serde_json::json!(true),
+                &serde_json::json!(true)
+            )
+        );
+        // the editor and the windows show the same name
+        let editor = m.phone("/api/editor").await;
+        assert!(editor["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == id.as_str() && a["name"] == "Do meu jeito"));
+
+        // each is given back on its own
+        let (status, _) = m.ask("DELETE", &uri, serde_json::Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let seen = m.seen(&id).await;
+        assert_eq!(seen.0, name);
+        assert_ne!(
+            seen.2, icon,
+            "the picture stays when only the name is given back"
+        );
+        let (status, _) = m
+            .ask(
+                "DELETE",
+                &format!("/api/manager/apps/{id}/icon"),
+                serde_json::Value::Null,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(m.seen(&id).await, (name, version, icon));
+        let dir = m.state.config.locked().dir().to_owned();
+        assert!(!dir.join("custom-icons").join(format!("{id}.png")).exists());
+    }
+    assert_eq!(m.config()["appOverrides"], serde_json::json!({}));
+}
+
+#[tokio::test]
+async fn a_name_and_a_picture_survive_a_restart_and_a_new_reading_of_the_taskbar() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let pinned = m.keys().await[1].0.clone();
+    let (status, _) = m
+        .ask(
+            "POST",
+            &format!("/api/manager/apps/{pinned}/name"),
+            serde_json::json!({ "name": "Editor" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(m.upload(&pinned, picture(16, 90)).await, StatusCode::OK);
+    let seen = m.seen(&pinned).await;
+    assert_eq!(
+        post(&m.app, "/api/refresh", "").await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(m.seen(&pinned).await, seen);
+    let dir = m.state.config.locked().dir().to_owned();
+    let taskbar = Arc::new(ssd_core::ports::FakeTaskbar::default());
+    let platform = Manager::platform(&taskbar);
+    let restarted = AppState::new(Config::load(&dir).unwrap(), "PC", dir, platform);
+    let m = Manager::on(restarted, taskbar).await;
+    assert_eq!(m.seen(&pinned).await, seen);
+}
+
+#[tokio::test]
+async fn a_bad_picture_or_name_is_refused_and_nothing_changes() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let id = m.keys().await[0].0.clone();
+    let before = m.seen(&id).await;
+    let good = picture(32, 1);
+    let mut forged = good.clone();
+    forged[19] = 255;
+    for bad in [
+        Vec::new(),
+        b"<svg/>".to_vec(),
+        vec![0xff, 0xd8, 0xff, 0xe0],
+        good[..good.len() - 1].to_vec(),
+        good[..40].to_vec(),
+        picture(257, 1),
+        forged,
+        vec![0; 300 * 1024],
+    ] {
+        let length = bad.len();
+        assert_eq!(
+            m.upload(&id, bad).await,
+            StatusCode::BAD_REQUEST,
+            "{length} bytes"
+        );
+    }
+    assert_eq!(
+        m.upload(&id, vec![0; 600 * 1024]).await,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    for body in [
+        serde_json::json!({}),
+        serde_json::json!({ "name": "" }),
+        serde_json::json!({ "name": "n".repeat(41) }),
+        serde_json::json!({ "name": 4 }),
+    ] {
+        let (status, answer) = m
+            .ask("POST", &format!("/api/manager/apps/{id}/name"), body)
+            .await;
+        assert_eq!(
+            (status, &answer["reason"]),
+            (StatusCode::BAD_REQUEST, &serde_json::json!("name"))
+        );
+    }
+    assert_eq!(m.upload("zzzz", good.clone()).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        m.upload("..%2f..%2fx", good.clone()).await,
+        StatusCode::NOT_FOUND
+    );
+    // the phone cannot
+    let refused = send(
+        &m.app,
+        "POST",
+        &format!("/api/manager/apps/{id}/name"),
+        &[("x-token", "tok")],
+        r#"{"name":"x"}"#,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(m.seen(&id).await, before);
+    assert_eq!(m.config().get("appOverrides"), None);
+    assert!(!m.state.config.locked().dir().join("custom-icons").exists());
+}
+
+#[tokio::test]
+async fn removing_an_added_app_takes_its_name_and_picture_too() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let path = m.file("x.exe");
+    let id = m.added(serde_json::json!({ "path": path })).await;
+    m.ask(
+        "POST",
+        &format!("/api/manager/apps/{id}/name"),
+        serde_json::json!({ "name": "Y" }),
+    )
+    .await;
+    assert_eq!(m.upload(&id, picture(8, 8)).await, StatusCode::OK);
+    let file = m
+        .state
+        .config
+        .locked()
+        .dir()
+        .join("custom-icons")
+        .join(format!("{id}.png"));
+    assert!(file.is_file());
+    let (status, _) = m
+        .ask(
+            "DELETE",
+            &format!("/api/manager/apps/{id}"),
+            serde_json::Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!file.exists());
+    assert_eq!(m.config()["appOverrides"], serde_json::json!({}));
+}

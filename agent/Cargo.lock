@@ -2435,6 +2435,7 @@ version = "0.2.1"
 dependencies = [
  "axum",
  "http-body-util",
+ "png",
  "rust-embed",
  "serde_json",
  "ssd-core",
@@ -2449,6 +2450,7 @@ name = "ssd-core"
 version = "0.2.1"
 dependencies = [
  "getrandom",
+ "png",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

@@ -72,7 +72,8 @@ export function Tile({ item, running, open, onTap }: TileProps) {
   const className = ['tile', tint && 'tinted', live && 'live', running && 'running', open && 'open', launched && 'launched', busy && 'busy', lifting && 'lifting', target && 'drop-target'].filter(Boolean).join(' ');
   return (
     <button type="button" className={className} style={tint ? ({ '--tint': tint } as CSSProperties) : undefined} data-key={item.key} data-app-id={item.kind === 'app' || item.kind === 'camera' ? item.id : undefined} aria-label={item.kind === 'app' || item.kind === 'camera' ? item.label : undefined} onClick={press}>
-      <Visual item={item} />
+      {/* another picture of the same app starts over: the one before may have failed to load */}
+      <Visual key={item.kind === 'app' ? item.iconVersion : item.kind} item={item} />
       <span>{item.label}</span>
     </button>
   );

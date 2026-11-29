@@ -2,6 +2,7 @@
 //! phone has keys at once), is refreshed in the background when the pinned folder changed, and is rebuilt on "Atualizar". The apps
 //! added in the manager (`customApps`) come after the pinned ones.
 use ssd_core::sync::Locked;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
 use ssd_core::custom::{self, CustomApp};
+use ssd_core::overrides::{self, Override};
 use ssd_core::ports::Adopted;
 use ssd_core::taskbar::{
     folder_signature, process_name, read_cache, to_apps, write_cache, App, Cache, TaskbarItem,
@@ -83,11 +85,48 @@ pub(crate) fn hidden(state: &AppState) -> Vec<String> {
     }
 }
 
-/// Every app, hidden ones too: the pinned ones, then the added ones. An added app never replaces a pinned one, even of the same program.
-pub fn all(state: &AppState) -> Vec<App> {
+/// Where the picture the person gave an app is kept.
+pub fn own_icon(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir.join("custom-icons").join(format!("{id}.png"))
+}
+
+/// The apps as Windows and the added list say them: no name or picture of the person's over them.
+pub fn originals(state: &AppState) -> Vec<App> {
     let apps = state.apps.locked();
     let mut list = to_apps(&apps.items, &[]);
     list.extend(apps.custom.iter().map(Added::key));
+    list
+}
+
+/// The person's names and pictures, and the folder the pictures are in.
+pub fn overrides_of(state: &AppState) -> (HashMap<String, Override>, PathBuf) {
+    let config = state.config.locked();
+    (
+        overrides::parse(config.get("appOverrides")),
+        config.dir().to_owned(),
+    )
+}
+
+/// Every app, hidden ones too, as the panels show them: the pinned ones, then the added ones, each with the person's name and picture
+/// when there is one. An added app never replaces a pinned one, even of the same program.
+pub fn all(state: &AppState) -> Vec<App> {
+    // the config is read and let go before the list: the other way round could wait on each other forever
+    let (own, data_dir) = overrides_of(state);
+    let mut list = originals(state);
+    for app in &mut list {
+        let Some(found) = own.get(&app.id) else {
+            continue;
+        };
+        if let Some(name) = &found.name {
+            app.name.clone_from(name);
+        }
+        if let Some(hash) = &found.icon {
+            if own_icon(&data_dir, &app.id).is_file() {
+                app.has_icon = true;
+                app.icon_version = hash.chars().take(8).collect();
+            }
+        }
+    }
     list
 }
 
@@ -210,7 +249,17 @@ pub async fn icon(state: &AppState, id: &str) -> Response {
     let Some(app) = known else {
         return error_json(StatusCode::NOT_FOUND, "not found");
     };
-    let Ok(bytes) = tokio::fs::read(state.icon_dir().join(format!("{}.png", app.id))).await else {
+    // the person's picture, else the one Windows gave
+    let (own, data_dir) = overrides_of(state);
+    let own = match own.get(&app.id).and_then(|found| found.icon.as_ref()) {
+        Some(_) => tokio::fs::read(own_icon(&data_dir, &app.id)).await.ok(),
+        None => None,
+    };
+    let read = match own {
+        Some(bytes) => Ok(bytes),
+        None => tokio::fs::read(state.icon_dir().join(format!("{}.png", app.id))).await,
+    };
+    let Ok(bytes) = read else {
         return error_json(StatusCode::NOT_FOUND, "not found");
     };
     let mut response = Response::new(Body::from(bytes));
