@@ -287,7 +287,7 @@ const step = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
       });
       const get = async (route) => JSON.parse((await request(route, { headers: auth })).body);
       const editor = await get('/api/editor');
-      assert.deepStrictEqual(Object.keys(editor), ['shortcuts', 'macros', 'apps', 'devices', 'screens']);
+      assert.deepStrictEqual(Object.keys(editor), ['shortcuts', 'macros', 'apps', 'devices', 'screens', 'revisions']);
       const brave = editor.apps.find((a) => a.name === 'Brave').id;
       const shortcuts = await send('/api/editor/shortcuts', { items: [{ id: 'copy', label: 'Copiar', keys: 'Ctrl+C' }] });
       assert.deepStrictEqual(shortcuts.json.shortcuts, [{ id: 'copy', label: 'Copiar', keys: 'ctrl+c', display: 'Ctrl+C' }]);

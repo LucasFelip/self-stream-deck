@@ -82,7 +82,11 @@
   },
   "/api/layout": {
     "apps": [],
-    "shortcuts": []
+    "shortcuts": [],
+    "revisions": {
+      "apps": 1,
+      "shortcuts": 1
+    }
   },
   "/api/windows": {
     "windows": [
@@ -342,6 +346,11 @@
     }
   },
   "/api/editor": {
+    "revisions": {
+      "shortcuts": 1,
+      "macros": 1,
+      "apps": 1
+    },
     "shortcuts": [
       {
         "id": "copy",

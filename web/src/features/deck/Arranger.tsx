@@ -9,6 +9,8 @@ import { DECK_QUERIES } from './data';
 import { recordFlip } from './flip';
 import { END, reorder } from './layout';
 import { errorText } from '../../lib/errors';
+import { ApiError } from '../../api/client';
+import type { components } from '../../api/schema';
 
 // Hold a key for a moment (it lifts), then drag it over the others: letting go on another key swaps the two, on an empty slot the key goes
 // to the end. Holding without moving does nothing, and the touch that ends a lift never counts as a tap on the key. Touch is handled with
@@ -16,6 +18,9 @@ import { errorText } from '../../lib/errors';
 // non-passive touchmove handler is what stops the scroll.
 const HOLD_MS = 450;
 const HOLD_SLOP = 16; // px of finger movement that still counts as "holding"
+
+type Page = 'apps' | 'shortcuts';
+type Layout = components['schemas']['Layout'];
 
 interface Press { tile: HTMLElement; x: number; y: number; timer: ReturnType<typeof setTimeout> }
 interface Lift { tile: HTMLElement; grid: HTMLElement; target: HTMLElement | null; grabX: number; grabY: number; x: number; y: number; section: string }
@@ -89,12 +94,21 @@ export function Arranger() {
       followFinger();
     }
 
-    function persist(section: string, order: string[]) {
-      queryClient.setQueryData(['layout'], (old: { apps: string[]; shortcuts: string[] } | undefined) => ({ apps: [], shortcuts: [], ...old, [section]: order }));
-      call(client.POST('/api/layout', { body: { page: section as 'apps' | 'shortcuts', order } })).catch((error: unknown) => {
-        toast(`Não salvou a posição: ${errorText(error)}`, true);
-        for (const key of DECK_QUERIES) void queryClient.invalidateQueries({ queryKey: [key] });
+    // one save at a time for each page, each made on the revision the one before it got back: two quick drags are not a conflict
+    const saving = new Map<Page, Promise<number | undefined>>();
+    function persist(page: Page, order: string[]) {
+      const seen = queryClient.getQueryData<Layout>(['layout'])?.revisions?.[page];
+      queryClient.setQueryData(['layout'], (old: Layout | undefined) => ({ apps: [], shortcuts: [], ...old, [page]: order }));
+      const save = (saving.get(page) ?? Promise.resolve(seen)).then(async (revision) => {
+        const next = (await call(client.POST('/api/layout', { body: { page, order, revision } }))).revisions?.[page];
+        if (next !== undefined) queryClient.setQueryData(['layout'], (old: Layout | undefined) => old && { ...old, revisions: { ...old.revisions, [page]: next } });
+        return next;
       });
+      saving.set(page, save);
+      save.catch((error: unknown) => {
+        toast(error instanceof ApiError && error.status === 409 ? 'A ordem foi mudada em outro painel. Arraste de novo.' : `Não salvou a posição: ${errorText(error)}`, true);
+        for (const key of DECK_QUERIES) void queryClient.invalidateQueries({ queryKey: [key] });
+      }).finally(() => { if (saving.get(page) === save) saving.delete(page); });
     }
 
     function endLift() {
@@ -126,7 +140,7 @@ export function Arranger() {
       }
       recordFlip(pager!, section); // before the order changes: the lifted key is recorded where the finger holds it
       tile.style.transform = '';
-      persist(section, next);
+      persist(section as Page, next);
     }
 
     const beginPress = (tile: HTMLElement, x: number, y: number) => {

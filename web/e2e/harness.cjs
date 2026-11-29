@@ -64,6 +64,8 @@ async function fakeDeck() {
     calls: [],
     down: false, // true: the PC "went away" (the state answers 503)
     layout: { apps: [], shortcuts: [] },
+    // how many times each saved list changed; a test bumps one to play a save made on another phone
+    revisions: { shortcuts: 1, macros: 1, apps: 1, layout: { apps: 1, shortcuts: 1 } },
     power: { enabled: true, hibernate: false, fastStartup: false, uptimeSec: 3 * 3600, lastBoot: '2026-10-22T08:00:00', rebootPending: false, scheduled: null, openApps: [{ name: 'Navegador', count: 2 }, { name: 'Editor', count: 1 }] },
     // what the Janelas and PC pages ask for: coherent canned answers (a test can change them between steps)
     drives: [{ name: 'C:', label: 'Sistema', totalGB: 500, freeGB: 200 }, { name: 'D:', label: 'Laika', totalGB: 730, freeGB: 195 }, { name: 'E:', label: 'Strelka', totalGB: 466, freeGB: 408 }], // the disk card's drives
@@ -182,13 +184,19 @@ data: ${JSON.stringify(sampleReply())}
         apps: model.apps.map((app) => ({ ...app, hidden: model.hidden.includes(app.id), canPlace: true })),
         devices: { playback: pick(model.audio.playback), capture: pick(model.audio.capture) },
         screens: model.screens.length || 1,
+        revisions: { shortcuts: model.revisions.shortcuts, macros: model.revisions.macros, apps: model.revisions.apps },
       });
     }
-    if (key === 'GET /api/layout') return sendJson(res, 200, model.layout);
+    if (key === 'GET /api/layout') return sendJson(res, 200, { ...model.layout, revisions: { ...model.revisions.layout } });
     if (key === 'GET /api/pair-code') return sendJson(res, 200, { code: 'codigo-de-teste' });
+    const changed = () => sendJson(res, 409, { error: 'this list was changed somewhere else after it was read' });
+    const stale = (now) => body.revision !== undefined && body.revision !== now;
     if (key === 'POST /api/layout') {
+      if (model.layoutDelayMs) await sleep(model.layoutDelayMs); // a slow PC
+      if (stale(model.revisions.layout[body.page])) return changed();
       model.layout = { ...model.layout, [body.page]: body.order };
-      return sendJson(res, 200, model.layout);
+      model.revisions.layout[body.page] += 1;
+      return sendJson(res, 200, { ...model.layout, revisions: { ...model.revisions.layout } });
     }
     if (key === 'GET /api/monitor/fps') return sendJson(res, 200, model.fps ?? null);
     if (key === 'GET /api/windows') return sendJson(res, 200, { windows: model.windows });
@@ -262,18 +270,21 @@ data: ${JSON.stringify(sampleReply())}
     }
     // the button editor saves like the real agent: ids for the new items, the same list back
     if (key === 'POST /api/editor/shortcuts') {
+      if (stale(model.revisions.shortcuts)) return changed();
       let n = 0;
       model.shortcuts = body.items.map((item) => ({ id: item.id || `atalho-${(n += 1)}${Date.now() % 1000}`, label: item.label, keys: item.keys, display: item.keys.split('+').map((token) => token.charAt(0).toUpperCase() + token.slice(1)).join('+') }));
-      return sendJson(res, 200, { shortcuts: model.shortcuts });
+      return sendJson(res, 200, { shortcuts: model.shortcuts, revision: (model.revisions.shortcuts += 1) });
     }
     if (key === 'POST /api/editor/macros') {
+      if (stale(model.revisions.macros)) return changed();
       let n = 0;
       model.macros = body.items.map((item) => ({ id: item.id || `macro-${(n += 1)}${Date.now() % 1000}`, label: item.label, page: item.page || 'shortcuts', steps: item.steps }));
-      return sendJson(res, 200, { macros: model.macros });
+      return sendJson(res, 200, { macros: model.macros, revision: (model.revisions.macros += 1) });
     }
     if (key === 'POST /api/editor/apps') {
+      if (stale(model.revisions.apps)) return changed();
       model.hidden = body.hidden;
-      return sendJson(res, 200, { ok: true });
+      return sendJson(res, 200, { ok: true, revision: (model.revisions.apps += 1) });
     }
     // the answers the real agent gives (contracts/openapi.yaml), so a page that reads them is tested against the truth
     if (req.method === 'POST' && url.pathname.startsWith('/api/launch/')) return sendJson(res, 200, { ok: true, name: model.apps.find((app) => app.id === url.pathname.split('/').pop())?.name || 'App', action: 'launched' });

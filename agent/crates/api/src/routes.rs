@@ -12,6 +12,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::Router;
 use serde_json::{json, Map, Value};
+use ssd_core::config::{revision_of, Config};
 use ssd_core::ports::{Percent, PortError};
 
 use crate::{json, AppState};
@@ -41,8 +42,15 @@ fn is_tile_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
 }
 
-fn tile_order(state: &AppState) -> Value {
-    let config = state.config.locked();
+/// The saved order of the keys of each page, with the revision of each (see `ssd_core::config::revision_of`).
+fn tile_order(config: &Config) -> Value {
+    let mut order = stored_order(config);
+    let revisions = json!({ "apps": revision_of(order.get("apps")), "shortcuts": revision_of(order.get("shortcuts")) });
+    order.insert("revisions".into(), revisions);
+    Value::Object(order)
+}
+
+fn stored_order(config: &Config) -> Map<String, Value> {
     let stored = config
         .get("tileOrder")
         .and_then(Value::as_object)
@@ -54,7 +62,27 @@ fn tile_order(state: &AppState) -> Value {
     for (key, value) in stored {
         order.insert(key, value);
     }
-    Value::Object(order)
+    order
+}
+
+/// The `revision` a save was made on; a body without one saves over whatever is there.
+pub(crate) fn revision_asked(request: &Map<String, Value>) -> Result<Option<u32>, Response> {
+    let Some(value) = request.get("revision") else {
+        return Ok(None);
+    };
+    value
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .map(Some)
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "invalid revision"))
+}
+
+/// The answer to a save made on an old revision: nothing was written.
+pub(crate) fn changed_meanwhile() -> Response {
+    error(
+        StatusCode::CONFLICT,
+        "this list was changed somewhere else after it was read",
+    )
 }
 
 pub(crate) fn error(status: StatusCode, message: &str) -> Response {
@@ -139,7 +167,7 @@ async fn layout(call: Call) -> Response {
     if call.post {
         save_layout(&call.state, &call.body)
     } else {
-        json(StatusCode::OK, tile_order(&call.state))
+        json(StatusCode::OK, tile_order(&call.state.config.locked()))
     }
 }
 
@@ -182,15 +210,27 @@ fn save_layout(state: &Arc<AppState>, body: &[u8]) -> Response {
         .cloned()
         .collect();
 
-    let mut next = tile_order(state).as_object().cloned().unwrap_or_default();
+    let seen = match revision_asked(&request) {
+        Ok(seen) => seen,
+        Err(response) => return response,
+    };
+
+    // one lock from the comparison to the write, or two saves could both pass it
+    let mut config = state.config.locked();
+    let mut next = stored_order(&config);
+    if seen.is_some_and(|seen| seen != revision_of(next.get(page))) {
+        return changed_meanwhile();
+    }
     next.insert(page.to_owned(), Value::Array(unique));
     let mut patch = Map::new();
     patch.insert("tileOrder".into(), Value::Object(next));
-    if let Err(problem) = state.config.locked().update(&patch) {
+    if let Err(problem) = config.update(&patch) {
         return error(StatusCode::BAD_REQUEST, &problem.to_string());
     }
+    let saved = tile_order(&config);
+    drop(config);
     crate::hooks::reload_panels(state);
-    json(StatusCode::OK, tile_order(state))
+    json(StatusCode::OK, saved)
 }
 
 // ---- what the modules share --------------------------------------------------------------------------------------------------------

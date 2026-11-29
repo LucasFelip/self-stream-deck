@@ -254,6 +254,7 @@ paths:
               type: object
               required: [items]
               properties:
+                revision: { $ref: '#/components/schemas/Revision' }
                 items:
                   type: array
                   maxItems: 60
@@ -267,10 +268,11 @@ paths:
       responses:
         '200':
           description: the saved list
-          content: { application/json: { schema: { type: object, required: [shortcuts], properties: { shortcuts: { type: array, items: { $ref: '#/components/schemas/EditorShortcut' } } } } } }
+          content: { application/json: { schema: { type: object, required: [shortcuts, revision], properties: { shortcuts: { type: array, items: { $ref: '#/components/schemas/EditorShortcut' } }, revision: { $ref: '#/components/schemas/Revision' } } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
 
   /api/editor/macros:
@@ -287,6 +289,7 @@ paths:
               type: object
               required: [items]
               properties:
+                revision: { $ref: '#/components/schemas/Revision' }
                 items:
                   type: array
                   maxItems: 40
@@ -301,10 +304,11 @@ paths:
       responses:
         '200':
           description: the saved list
-          content: { application/json: { schema: { type: object, required: [macros], properties: { macros: { type: array, items: { $ref: '#/components/schemas/Macro' } } } } } }
+          content: { application/json: { schema: { type: object, required: [macros, revision], properties: { macros: { type: array, items: { $ref: '#/components/schemas/Macro' } }, revision: { $ref: '#/components/schemas/Revision' } } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
 
   /api/editor/apps:
@@ -322,11 +326,13 @@ paths:
               required: [hidden]
               properties:
                 hidden: { type: array, maxItems: 200, items: { type: string } }
+                revision: { $ref: '#/components/schemas/Revision' }
       responses:
-        '200': { description: saved, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '200': { description: saved, content: { application/json: { schema: { type: object, required: [ok, revision], properties: { ok: { const: true }, revision: { $ref: '#/components/schemas/Revision' } } } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/layout:
     get:
@@ -349,6 +355,7 @@ paths:
               type: object
               required: [page, order]
               properties:
+                revision: { $ref: '#/components/schemas/Revision' }
                 page: { enum: [apps, shortcuts] }
                 order: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/TileKey' } }
       responses:
@@ -356,6 +363,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/volume:
     get:
@@ -1059,7 +1067,7 @@ components:
       description: unknown id, device, screen or window
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     Conflict:
-      description: the action is already running or cannot be done now
+      description: the action is already running or cannot be done now, or the list being saved changed after it was read
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     TooLarge:
       description: the body is over the limit for this route
@@ -1080,6 +1088,13 @@ components:
       required: [error]
       properties:
         error: { type: string }
+    Revision:
+      type: integer
+      minimum: 0
+      maximum: 4294967295
+      description: >-
+        Changes when a saved list does. Send the one you read: if the list changed meanwhile, the answer is `409` and nothing is written.
+        A body without it saves over whatever is there.
     Ok:
       type: object
       required: [ok]
@@ -1237,8 +1252,12 @@ components:
         name: { type: string }
     EditorData:
       type: object
-      required: [shortcuts, macros, apps, devices, screens]
+      required: [shortcuts, macros, apps, devices, screens, revisions]
       properties:
+        revisions:
+          type: object
+          required: [shortcuts, macros, apps]
+          properties: { shortcuts: { $ref: '#/components/schemas/Revision' }, macros: { $ref: '#/components/schemas/Revision' }, apps: { $ref: '#/components/schemas/Revision' } }
         shortcuts: { type: array, items: { $ref: '#/components/schemas/EditorShortcut' } }
         macros: { type: array, items: { $ref: '#/components/schemas/Macro' } }
         apps: { type: array, items: { $ref: '#/components/schemas/EditorApp' } }
@@ -1251,8 +1270,9 @@ components:
         screens: { type: integer, minimum: 1 }
     Layout:
       type: object
-      required: [apps, shortcuts]
+      required: [apps, shortcuts, revisions]
       properties:
+        revisions: { type: object, required: [apps, shortcuts], properties: { apps: { $ref: '#/components/schemas/Revision' }, shortcuts: { $ref: '#/components/schemas/Revision' } } }
         apps: { type: array, items: { $ref: '#/components/schemas/TileKey' } }
         shortcuts: { type: array, items: { $ref: '#/components/schemas/TileKey' } }
 

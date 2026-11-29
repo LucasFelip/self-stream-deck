@@ -1041,6 +1041,8 @@ export interface components {
         Error: {
             error: string;
         };
+        /** @description Changes when a saved list does. Send the one you read: if the list changed meanwhile, the answer is `409` and nothing is written. A body without it saves over whatever is there. */
+        Revision: number;
         Ok: {
             /** @constant */
             ok: true;
@@ -1198,6 +1200,11 @@ export interface components {
             name: string;
         };
         EditorData: {
+            revisions: {
+                shortcuts: components["schemas"]["Revision"];
+                macros: components["schemas"]["Revision"];
+                apps: components["schemas"]["Revision"];
+            };
             shortcuts: components["schemas"]["EditorShortcut"][];
             macros: components["schemas"]["Macro"][];
             apps: components["schemas"]["EditorApp"][];
@@ -1208,6 +1215,10 @@ export interface components {
             screens: number;
         };
         Layout: {
+            revisions: {
+                apps: components["schemas"]["Revision"];
+                shortcuts: components["schemas"]["Revision"];
+            };
             apps: components["schemas"]["TileKey"][];
             shortcuts: components["schemas"]["TileKey"][];
         };
@@ -1605,7 +1616,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description the action is already running or cannot be done now */
+        /** @description the action is already running or cannot be done now, or the list being saved changed after it was read */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -2040,6 +2051,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    revision?: components["schemas"]["Revision"];
                     items: {
                         id?: string;
                         label: string;
@@ -2058,12 +2070,14 @@ export interface operations {
                 content: {
                     "application/json": {
                         shortcuts: components["schemas"]["EditorShortcut"][];
+                        revision: components["schemas"]["Revision"];
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["TooLarge"];
         };
     };
@@ -2077,6 +2091,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    revision?: components["schemas"]["Revision"];
                     items: {
                         id?: string;
                         label: string;
@@ -2096,12 +2111,14 @@ export interface operations {
                 content: {
                     "application/json": {
                         macros: components["schemas"]["Macro"][];
+                        revision: components["schemas"]["Revision"];
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["TooLarge"];
         };
     };
@@ -2116,6 +2133,7 @@ export interface operations {
             content: {
                 "application/json": {
                     hidden: string[];
+                    revision?: components["schemas"]["Revision"];
                 };
             };
         };
@@ -2126,12 +2144,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ok"];
+                    "application/json": {
+                        /** @constant */
+                        ok: true;
+                        revision: components["schemas"]["Revision"];
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     getLayout: {
@@ -2165,6 +2188,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    revision?: components["schemas"]["Revision"];
                     /** @enum {unknown} */
                     page: "apps" | "shortcuts";
                     order: components["schemas"]["TileKey"][];
@@ -2184,6 +2208,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     getVolume: {

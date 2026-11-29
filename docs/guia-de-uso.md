@@ -71,7 +71,9 @@ Menu **⚙ → Editar botões** (ou direto no `config.json`). Duas abas:
 - **Macros:** uma lista de passos executados em ordem com um toque (a tecla mostra "n passos" e fica marcada enquanto roda). Passos disponíveis: abrir ou focar um app; posicionar a janela de um app (metade esquerda, direita ou tela cheia, em uma tela); pressionar teclas; tecla de mídia; definir o volume; mudo do som; mudo do microfone; trocar a saída ou a entrada de áudio padrão; esperar (0,5 a 10 s); ligar ou desligar a câmera do celular. As macros aparecem na tela Apps, junto dos apps. Se um passo falha (app fechado, dispositivo ausente), os outros continuam e o aviso diz quantos falharam.
 - **Apps:** ocultar ou mostrar os apps da barra de tarefas.
 
-O que é salvo (e a ordem das teclas, mudada segurando e arrastando) aparece na hora nos outros celulares e navegadores com o painel aberto.
+O que é salvo (e a ordem das teclas, mudada segurando e arrastando) aparece na hora nos outros celulares e navegadores com o painel aberto. Se a lista que você está editando for salva em outro painel antes de você
+salvar, aparece um aviso: *Recarregar* mostra a versão atual (e descarta as suas mudanças naquela lista); *Continuar editando* mantém o rascunho,
+que segue sem salvar.
 
 **Segurança:** o agente só aceita passos de uma lista fixa e confere tudo ao salvar (apps por identificador da barra de tarefas, dispositivos pela lista atual, teclas pelos nomes conhecidos). Não existe passo de linha de comando, caminho de arquivo, texto digitado ou energia, e uma tecla que escreve (letra, número, Enter, Espaço) só é aceita junto de Ctrl, Alt ou Win. Mesmo assim, quem tem o token passa a poder montar atalhos de teclado pelo celular; para impedir, ponha `"editor": false` no `config.json`.
 

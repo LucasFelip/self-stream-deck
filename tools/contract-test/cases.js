@@ -182,11 +182,13 @@ const cases = [
   { name: 'events: an unknown topic is 400', method: 'GET', path: '/api/events?topics=state,secrets', status: 400 },
 
   // ---- layout and editor (these change the config: they come last and put back what they changed)
-  { name: 'layout read', method: 'GET', path: '/api/layout', status: 200, check: (r, e) => e.assert.deepStrictEqual(r.json, { apps: [], shortcuts: [] }) },
+  { name: 'layout read', method: 'GET', path: '/api/layout', status: 200, check: (r, e) => e.assert.deepStrictEqual([r.json.apps, r.json.shortcuts, Object.keys(r.json.revisions).sort()], [[], [], ['apps', 'shortcuts']]) },
   { name: 'layout: unknown page is 400', method: 'POST', path: '/api/layout', body: { page: 'power', order: [] }, status: 400 },
   { name: 'layout: a malformed key is 400', method: 'POST', path: '/api/layout', body: { page: 'apps', order: ['a:ok', '../x'] }, status: 400 },
   { name: 'layout: more than 200 keys is 400', method: 'POST', path: '/api/layout', body: { page: 'apps', order: Array(201).fill('a:x') }, status: 400 },
   { name: 'layout: duplicates collapse, order is kept', method: 'POST', path: '/api/layout', body: { page: 'apps', order: ['a:one', 'a:two', 'a:one'] }, status: 200, check: (r, e) => e.assert.deepStrictEqual(r.json.apps, ['a:one', 'a:two']) },
+  { name: 'layout: an old revision is 409', method: 'POST', path: '/api/layout', body: { page: 'apps', order: [], revision: 1 }, status: 409 },
+  { name: 'layout: a revision that is not a number is 400', method: 'POST', path: '/api/layout', body: { page: 'apps', order: [], revision: 'x' }, status: 400 },
   { name: 'layout: put back', method: 'POST', path: '/api/layout', body: { page: 'apps', order: [] }, status: 200 },
   { name: 'editor data', method: 'GET', path: '/api/editor', status: 200, check: (r, e) => {
     e.assert.deepStrictEqual(r.json.apps.map((a) => [a.id, a.hidden]), [['aaaaaaaa', false], ['bbbbbbbb', false], ['cccccccc', true], ['dddddddd', false]]);
@@ -206,6 +208,9 @@ const cases = [
   { name: 'editor macros: an app that is not on the taskbar is 400', method: 'POST', path: '/api/editor/macros', body: { items: [{ label: 'x', steps: [{ type: 'launch', app: 'ghost' }] }] }, status: 400 },
   { name: 'editor macros: a wait under 100 ms is 400', method: 'POST', path: '/api/editor/macros', body: { items: [{ label: 'x', steps: [{ type: 'wait', ms: 5 }] }] }, status: 400 },
   { name: 'editor macros: a macro without steps is 400', method: 'POST', path: '/api/editor/macros', body: { items: [{ label: 'x', steps: [] }] }, status: 400 },
+  { name: 'editor shortcuts: an old revision is 409', method: 'POST', path: '/api/editor/shortcuts', body: { items: [], revision: 1 }, status: 409 },
+  { name: 'editor macros: an old revision is 409', method: 'POST', path: '/api/editor/macros', body: { items: [], revision: 1 }, status: 409 },
+  { name: 'editor apps: an old revision is 409', method: 'POST', path: '/api/editor/apps', body: { hidden: [], revision: 1 }, status: 409 },
   { name: 'editor macros: put back', method: 'POST', path: '/api/editor/macros', body: { items: [{ id: 'foco', label: 'Foco', page: 'shortcuts', steps: [{ type: 'volume', level: 20 }, { type: 'mute', muted: false }] }, { id: 'lento', label: 'Lento', page: 'shortcuts', steps: [{ type: 'wait', ms: 400 }] }] }, status: 200 },
   { name: 'editor apps: an unknown app is 400', method: 'POST', path: '/api/editor/apps', body: { hidden: ['ghost'] }, status: 400 },
   { name: 'editor apps: hide one', fixtureBound: true, method: 'POST', path: '/api/editor/apps', body: { hidden: ['bbbbbbbb'] }, status: 200 },

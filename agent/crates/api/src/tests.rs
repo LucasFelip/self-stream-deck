@@ -219,7 +219,11 @@ async fn pair_code_and_layout_are_answered_here() {
     let code = body_of(call(&app, "GET", "/api/pair-code", &auth).await).await;
     assert_eq!(code, serde_json::json!({ "code": "tok" }));
     let layout = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
-    assert_eq!(layout, serde_json::json!({ "apps": [], "shortcuts": [] }));
+    assert_eq!(
+        (&layout["apps"], &layout["shortcuts"]),
+        (&serde_json::json!([]), &serde_json::json!([]))
+    );
+    assert!(layout["revisions"]["apps"].is_u64());
 
     let saved = post(
         &app,
@@ -228,10 +232,10 @@ async fn pair_code_and_layout_are_answered_here() {
     )
     .await;
     assert_eq!(saved.status(), StatusCode::OK);
-    assert_eq!(
-        body_of(saved).await,
-        serde_json::json!({ "apps": ["a:one", "s:two"], "shortcuts": [] })
-    );
+    let saved = body_of(saved).await;
+    assert_eq!(saved["apps"], serde_json::json!(["a:one", "s:two"]));
+    assert_eq!(saved["shortcuts"], serde_json::json!([]));
+    assert_ne!(saved["revisions"]["apps"], layout["revisions"]["apps"]);
     let again = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
     assert_eq!(again["apps"], serde_json::json!(["a:one", "s:two"]));
 }
@@ -1112,6 +1116,155 @@ async fn a_refused_change_leaves_the_panels_alone() {
             assert_eq!(post(&app, path, bad).await.status(), status, "{path}");
         }
         assert!(events(&state).is_empty(), "{config}");
+    }
+}
+
+/// A POST body with the revision the editor saw when it opened.
+fn on_revision(body: &str, revision: &serde_json::Value) -> String {
+    format!(
+        r#"{},"revision":{revision}}}"#,
+        body.strip_suffix('}').unwrap()
+    )
+}
+
+#[tokio::test]
+async fn a_save_over_an_old_revision_is_a_409_and_keeps_what_the_other_saved() {
+    let state = state_configured(r#"{"token":"tok"}"#, everything());
+    let app = router(state.clone());
+    let auth = [("x-token", "tok")];
+    post(&app, "/api/refresh", "").await;
+    let opened = body_of(call(&app, "GET", "/api/editor", &auth).await).await;
+    let layout = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
+    let apps: Vec<String> = opened["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap().to_owned())
+        .collect();
+    let (first, second) = (
+        format!(r#"{{"hidden":["{}"]}}"#, apps[0]),
+        format!(r#"{{"hidden":["{}"]}}"#, apps[1]),
+    );
+
+    // (route, what A saves, what B saves, the revision both saw)
+    let lists = [
+        (
+            "/api/editor/shortcuts",
+            r#"{"items":[{"label":"De A","keys":"ctrl+c"}]}"#,
+            r#"{"items":[{"label":"De B","keys":"ctrl+v"}]}"#,
+            &opened["revisions"]["shortcuts"],
+        ),
+        (
+            "/api/editor/macros",
+            r#"{"items":[{"label":"De A","steps":[{"type":"wait","ms":100}]}]}"#,
+            r#"{"items":[{"label":"De B","steps":[{"type":"wait","ms":100}]}]}"#,
+            &opened["revisions"]["macros"],
+        ),
+        (
+            "/api/editor/apps",
+            first.as_str(),
+            second.as_str(),
+            &opened["revisions"]["apps"],
+        ),
+        (
+            "/api/layout",
+            r#"{"page":"apps","order":["a:one","a:two"]}"#,
+            r#"{"page":"apps","order":["a:two","a:one"]}"#,
+            &layout["revisions"]["apps"],
+        ),
+    ];
+    for (path, a, b, seen) in lists {
+        assert!(seen.is_u64(), "{path}: {seen}");
+        let saved = post(&app, path, &on_revision(a, seen)).await;
+        assert_eq!(saved.status(), StatusCode::OK, "{path}");
+        let saved = body_of(saved).await;
+        let queued = events(&state).len();
+        let before =
+            std::fs::read_to_string(state.config.locked().dir().join("config.json")).unwrap();
+
+        let refused = post(&app, path, &on_revision(b, seen)).await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT, "{path}");
+        assert!(body_of(refused).await["error"].is_string());
+        let after =
+            std::fs::read_to_string(state.config.locked().dir().join("config.json")).unwrap();
+        assert_eq!(before, after, "{path}: what A saved stays");
+        assert_eq!(
+            events(&state).len(),
+            queued,
+            "{path}: nothing changed, nothing to reload"
+        );
+
+        // the revision the save answered with is the one to build on
+        let next = if path == "/api/layout" {
+            &saved["revisions"]["apps"]
+        } else {
+            &saved["revision"]
+        };
+        assert_ne!(next, seen, "{path}");
+        let again = post(&app, path, &on_revision(b, next)).await;
+        assert_eq!(
+            again.status(),
+            StatusCode::OK,
+            "{path}: after reloading, saving works"
+        );
+    }
+}
+
+#[tokio::test]
+async fn each_list_has_its_own_revision_and_a_save_without_one_is_still_accepted() {
+    let (app, _) = app_on(everything());
+    let auth = [("x-token", "tok")];
+    let opened = body_of(call(&app, "GET", "/api/editor", &auth).await).await;
+    let layout = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
+
+    // moving keys around does not get in the way of someone editing macros, nor of the other page's order
+    assert_eq!(
+        post(&app, "/api/layout", r#"{"page":"apps","order":["a:one"]}"#)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let moved = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
+    assert_ne!(moved["revisions"]["apps"], layout["revisions"]["apps"]);
+    assert_eq!(
+        moved["revisions"]["shortcuts"],
+        layout["revisions"]["shortcuts"]
+    );
+    let macros = r#"{"items":[{"label":"x","steps":[{"type":"wait","ms":100}]}]}"#;
+    let saved = post(
+        &app,
+        "/api/editor/macros",
+        &on_revision(macros, &opened["revisions"]["macros"]),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let now = body_of(call(&app, "GET", "/api/editor", &auth).await).await;
+    assert_eq!(
+        now["revisions"]["shortcuts"],
+        opened["revisions"]["shortcuts"]
+    );
+    assert_eq!(now["revisions"]["apps"], opened["revisions"]["apps"]);
+
+    // without a revision, as the panels of before send it, the save goes through
+    for (path, body) in [
+        ("/api/editor/macros", macros),
+        ("/api/editor/shortcuts", r#"{"items":[]}"#),
+        ("/api/editor/apps", r#"{"hidden":[]}"#),
+        ("/api/layout", r#"{"page":"apps","order":[]}"#),
+    ] {
+        assert_eq!(
+            post(&app, path, body).await.status(),
+            StatusCode::OK,
+            "{path}"
+        );
+        for bad in ["null", "-1", "1.5", r#""7""#, "4294967296"] {
+            let body = on_revision(body, &serde_json::from_str(bad).unwrap());
+            assert_eq!(
+                post(&app, path, &body).await.status(),
+                StatusCode::BAD_REQUEST,
+                "{path} {bad}"
+            );
+        }
     }
 }
 

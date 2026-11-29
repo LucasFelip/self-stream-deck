@@ -211,7 +211,7 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
         await page.eval(`document.querySelector('.ed-list .ed-row button[aria-label="Ocultar"]').click()`);
         await page.waitFor(`document.querySelector('.ed-list .ed-row.off small').textContent === 'oculto'`, 'the first app marked hidden');
         await tapUntil(page, '.ed-save', `document.getElementById('toast').textContent === 'Salvo'`, 'the saved notice');
-        assert.deepStrictEqual(posts(deck, '/api/editor/apps')[0].body, { hidden: ['app0'] });
+        assert.deepStrictEqual(posts(deck, '/api/editor/apps')[0].body, { hidden: ['app0'], revision: deck.model.revisions.apps - 1 });
         await closeEditor(page);
         await page.waitFor(`!document.querySelector('.tile[data-key="a:app0"]')`, 'the app gone from the deck');
         await page.tap('#edit-done');
@@ -254,6 +254,41 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
         await page.waitFor(`document.querySelector('.ed-form input.ed-input')?.value === 'Foco'`, 'the saved name');
         await closeEditor(page);
         assert.strictEqual(await page.eval(sheetOpen), false);
+      } finally { deck.model.macros = []; close(); }
+    });
+    await test('editor: saving over a list changed somewhere else asks first; "Continuar editando" keeps the work, "Recarregar" takes the PC version and saving works again', async () => {
+      deck.model.macros = [{ id: 'foco', label: 'Foco', page: 'apps', steps: [{ type: 'wait', ms: 100 }] }];
+      const { page, close } = await open(411, 914);
+      const sheetOpen = `Boolean(document.querySelector('#modal-root .sheet #ed-reload'))`;
+      const name = `document.querySelector('.ed-form input.ed-input')?.value`;
+      try {
+        await menuEdit(page);
+        await tapUntil(page, '.tile[data-key="m:foco"]', `!document.querySelector('.editor-page').closest('.overlay').hidden`, 'the editor');
+        await page.waitFor(`${name} === 'Foco'`, 'the form');
+        await typeInto(page, '.ed-form input.ed-input', 'Meu nome');
+        // another phone saves the same list
+        deck.model.macros = [{ id: 'foco', label: 'Nome de outro celular', page: 'apps', steps: [{ type: 'wait', ms: 100 }] }];
+        deck.model.revisions.macros += 1;
+        await tapUntil(page, '.ed-save', sheetOpen, 'the question');
+        assert.match(await page.eval(`document.querySelector('#modal-root .sheet').textContent`), /mudada em outro celular/);
+        assert.strictEqual(deck.model.macros[0].label, 'Nome de outro celular', 'what the other saved stays');
+        await page.eval(`document.getElementById('ed-stay').click()`);
+        await page.waitFor(`!(${sheetOpen})`, 'the question gone');
+        assert.strictEqual(await page.eval(name), 'Meu nome', 'the work is kept');
+        // closing still asks: it was never saved
+        await page.eval('Deck.back()');
+        await page.waitFor(`Boolean(document.querySelector('#modal-root .sheet #ed-discard'))`, 'the unsaved question');
+        await page.eval(`document.getElementById('ed-keep').click()`);
+        await page.waitFor(`!document.querySelector('#modal-root .sheet')`, 'back to the editor');
+        await tapUntil(page, '.ed-save', sheetOpen, 'the question again');
+        await page.eval(`document.getElementById('ed-reload').click()`);
+        await page.waitFor(`${name} === 'Nome de outro celular'`, 'the PC version');
+        await typeInto(page, '.ed-form input.ed-input', 'Combinado');
+        await tapUntil(page, '.ed-save', `document.getElementById('toast').textContent === 'Salvo'`, 'the saved notice');
+        assert.strictEqual(deck.model.macros[0].label, 'Combinado');
+        await closeEditor(page);
+        assert.strictEqual(await page.eval(`Boolean(document.querySelector('#modal-root .sheet'))`), false, 'nothing left to ask');
+        assert.deepStrictEqual(page.errors, []);
       } finally { deck.model.macros = []; close(); }
     });
   } finally {

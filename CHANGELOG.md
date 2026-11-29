@@ -12,6 +12,8 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
 
 - **O celular atualiza sozinho:** salvar macros, atalhos, apps ocultos ou a posição de uma tecla atualiza na hora os outros painéis abertos, sem
   precisar tocar em *Atualizar*.
+- **Edição ao mesmo tempo:** salvar no editor uma lista que foi mudada em outro painel não apaga mais o que o outro fez: o painel avisa e deixa
+  escolher entre recarregar e continuar editando.
 
 ### Corrigido
 
