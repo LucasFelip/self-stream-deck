@@ -10,20 +10,26 @@ $ErrorActionPreference = 'Continue'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $exe = if ($Exe) { $Exe } else { "$root\agent\target-pkg\release\ssd.exe" }
 $feed = "$env:TEMP\ssd-feed"; $data = "$env:TEMP\ssd-update-data"
-$msi = Get-ChildItem "$root\dist\SelfStreamDeck-*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+$msi = Get-ChildItem "$root\dist\SelfStreamDeck-*.msi" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not (Test-Path $exe)) { throw "ssd.exe not found at $exe" }
 if (-not $msi) { throw 'no dist\SelfStreamDeck-*.msi: run agent\scripts\msi\build-msi.ps1 first' }
 
+# the feed announces the version after the one of the agent under test
+$current = ((& $exe --version) -replace 'Self Stream Deck ', '').Trim()
+$parts = [version]($current -split '-')[0]
+$newer = "$($parts.Major).$($parts.Minor).$($parts.Build + 1)"
+$name = "SelfStreamDeck-$newer.msi"
+
 Remove-Item $feed, $data -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $feed, $data | Out-Null
-Copy-Item $msi.FullName "$feed\SelfStreamDeck-0.2.0.msi"
+Copy-Item $msi.FullName "$feed\$name"
 
 $failures = 0
 $server = Start-Process python -ArgumentList '-m http.server 8765 --bind 127.0.0.1' -WorkingDirectory $feed -PassThru -WindowStyle Hidden
 Start-Sleep 2
 
 function Write-Feed($sha, $version) {
-    @{ channels = @{ stable = @{ version = $version; url = 'http://127.0.0.1:8765/SelfStreamDeck-0.2.0.msi'; sha256 = $sha } } } |
+    @{ channels = @{ stable = @{ version = $version; url = "http://127.0.0.1:8765/$name"; sha256 = $sha } } } |
         ConvertTo-Json -Depth 5 | Set-Content "$feed\manifest.json" -Encoding ascii
 }
 function Write-Config($signer) {
@@ -39,29 +45,29 @@ function Expect($label, $extra, $contains) {
 }
 
 try {
-    $sha = (Get-FileHash "$feed\SelfStreamDeck-0.2.0.msi" -Algorithm SHA256).Hash.ToLower()
+    $sha = (Get-FileHash "$feed\$name" -Algorithm SHA256).Hash.ToLower()
     Write-Config $null
-    Write-Feed $sha '0.1.0'
+    Write-Feed $sha $current
     Expect 'the same version is the newest' @() 'newest version'
-    Write-Feed $sha '0.2.0'
-    Expect 'a newer version is announced' @() '0.2.0 is available'
+    Write-Feed $sha $newer
+    Expect 'a newer version is announced' @() "$newer is available"
     Expect 'an unsigned agent with no update.signer refuses to update' @('--apply', '--no-install') 'is not signed and no "update.signer"'
 
-    powershell -NoProfile -File "$root\agent\scripts\sign.ps1" -File "$feed\SelfStreamDeck-0.2.0.msi" | Out-Null
-    $thumb = (Get-AuthenticodeSignature "$feed\SelfStreamDeck-0.2.0.msi").SignerCertificate.Thumbprint
-    $signed = (Get-FileHash "$feed\SelfStreamDeck-0.2.0.msi" -Algorithm SHA256).Hash.ToLower()
-    Write-Feed $signed '0.2.0'
+    powershell -NoProfile -File "$root\agent\scripts\sign.ps1" -File "$feed\$name" | Out-Null
+    $thumb = (Get-AuthenticodeSignature "$feed\$name").SignerCertificate.Thumbprint
+    $signed = (Get-FileHash "$feed\$name" -Algorithm SHA256).Hash.ToLower()
+    Write-Feed $signed $newer
     Write-Config $thumb
     Expect 'a package signed by the configured signer is accepted' @('--apply', '--no-install') 'downloaded and checked'
     Write-Config ('0' * 40)
     Expect 'a package signed by someone else is refused' @('--apply', '--no-install') 'not by'
     Write-Config $thumb
-    Write-Feed ('0' * 64) '0.2.0'
+    Write-Feed ('0' * 64) $newer
     Expect 'a package that is not the one in the manifest is refused' @('--apply', '--no-install') 'does not match the manifest'
 
     # altered after signing, with the manifest updated to the new hash: only the signature can catch it
-    [IO.File]::AppendAllText("$feed\SelfStreamDeck-0.2.0.msi", 'x')
-    Write-Feed ((Get-FileHash "$feed\SelfStreamDeck-0.2.0.msi" -Algorithm SHA256).Hash.ToLower()) '0.2.0'
+    [IO.File]::AppendAllText("$feed\$name", 'x')
+    Write-Feed ((Get-FileHash "$feed\$name" -Algorithm SHA256).Hash.ToLower()) $newer
     Expect 'a package altered after signing is refused by its signature' @('--apply', '--no-install') 'HashMismatch'
 }
 finally {
