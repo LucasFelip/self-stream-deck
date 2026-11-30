@@ -83,9 +83,17 @@
   "/api/layout": {
     "apps": [],
     "shortcuts": [],
+    "sections": [
+      "apps",
+      "windows",
+      "sound",
+      "pc",
+      "power"
+    ],
     "revisions": {
       "apps": 1,
-      "shortcuts": 1
+      "shortcuts": 1,
+      "sections": 1
     }
   },
   "/api/windows": {

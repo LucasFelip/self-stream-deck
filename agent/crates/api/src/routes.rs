@@ -14,6 +14,7 @@ use axum::Router;
 use serde_json::{json, Map, Value};
 use ssd_core::config::{revision_of, Config};
 use ssd_core::ports::{Percent, PortError};
+use ssd_core::sections;
 
 use crate::{json, AppState};
 
@@ -46,10 +47,15 @@ fn is_tile_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
 }
 
-/// The saved order of the keys of each page, with the revision of each (see `ssd_core::config::revision_of`).
+/// What the panel needs to lay itself out: the tabs it shows and the saved order of the keys of each page, with the revision of each
+/// (see `ssd_core::config::revision_of`).
 fn tile_order(config: &Config) -> Value {
     let mut order = stored_order(config);
-    let revisions = json!({ "apps": revision_of(order.get("apps")), "shortcuts": revision_of(order.get("shortcuts")) });
+    let revisions = json!({ "apps": revision_of(order.get("apps")), "shortcuts": revision_of(order.get("shortcuts")), "sections": config.revision("sections") });
+    order.insert(
+        "sections".into(),
+        json!(sections::effective(config.get("sections"))),
+    );
     order.insert("revisions".into(), revisions);
     Value::Object(order)
 }

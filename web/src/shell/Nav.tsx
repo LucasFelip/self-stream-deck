@@ -1,9 +1,11 @@
 import type { PagerApi } from './PagerContext';
-import { SECTIONS } from './sections';
+import { SECTIONS, type SectionId } from './sections';
 import { Icon } from '../ui/Icon';
 import { ManagerBadge } from '../features/manager/ManagerBadge';
 
 interface NavProps {
+  /** the tabs to show, in order */
+  sections: readonly SectionId[];
   pager: PagerApi;
   menuOpen: boolean;
   onMenu: () => void;
@@ -13,11 +15,11 @@ interface NavProps {
  * The navigation: a rail on the left in landscape, a bar at the bottom in portrait (chosen by orientation in style.css).
  * One tab per section, icon over a short label, and the gear that opens the menu.
  */
-export function Nav({ pager, menuOpen, onMenu }: NavProps) {
+export function Nav({ sections, pager, menuOpen, onMenu }: NavProps) {
   return (
     <nav className="nav" aria-label="Seções">
       <div id="tabs" className="tabs" role="tablist" aria-label="Seções">
-        {SECTIONS.map((section) => (
+        {sections.flatMap((id) => SECTIONS.filter((section) => section.id === id)).map((section) => (
           <button
             key={section.id}
             type="button"

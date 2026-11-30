@@ -230,6 +230,34 @@ paths:
         '421': { $ref: '#/components/responses/BadHost' }
         '429': { $ref: '#/components/responses/LockedOut' }
 
+  /api/manager/sections:
+    post:
+      tags: [manager]
+      operationId: managerSaveSections
+      summary: Choose which tabs the panel shows, and in what order
+      description: Apps is always among them. The panels read the layout again.
+      security: [{ managerKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sections]
+              properties:
+                sections: { $ref: '#/components/schemas/Sections' }
+                revision: { $ref: '#/components/schemas/Revision' }
+      responses:
+        '200': { description: saved, content: { application/json: { schema: { type: object, required: [sections, revision], properties: { sections: { $ref: '#/components/schemas/Sections' }, revision: { $ref: '#/components/schemas/Revision' } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'changed after it was read, or Energia cannot be hidden while an action is scheduled (`reason: scheduled`)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
   /api/pair-code:
     get:
       tags: [system]
@@ -1291,6 +1319,14 @@ components:
         error: { type: string }
         reason: { enum: [path, extension, relative, network, missing, not-a-file, name, args, folder, limit, duplicate, taskbar, in-use, icon] }
         macros: { type: array, items: { type: string }, description: 'with `in-use`, the macros that open or place the app' }
+    Sections:
+      type: array
+      description: the tabs the panel shows, in order
+      minItems: 1
+      maxItems: 5
+      uniqueItems: true
+      contains: { const: apps }
+      items: { enum: [apps, windows, sound, pc, power] }
     Revision:
       type: integer
       minimum: 0
@@ -1473,9 +1509,10 @@ components:
         screens: { type: integer, minimum: 1 }
     Layout:
       type: object
-      required: [apps, shortcuts, revisions]
+      required: [apps, shortcuts, sections, revisions]
       properties:
-        revisions: { type: object, required: [apps, shortcuts], properties: { apps: { $ref: '#/components/schemas/Revision' }, shortcuts: { $ref: '#/components/schemas/Revision' } } }
+        sections: { $ref: '#/components/schemas/Sections' }
+        revisions: { type: object, required: [apps, shortcuts, sections], properties: { apps: { $ref: '#/components/schemas/Revision' }, shortcuts: { $ref: '#/components/schemas/Revision' }, sections: { $ref: '#/components/schemas/Revision' } } }
         apps: { type: array, items: { $ref: '#/components/schemas/TileKey' } }
         shortcuts: { type: array, items: { $ref: '#/components/schemas/TileKey' } }
 

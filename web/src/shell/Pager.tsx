@@ -47,6 +47,8 @@ export function Pager({ pages: pageNodes, nav, aboveMain, children }: PagerProps
   const activeIdRef = useRef(activeId);
   // a jump asked for that has not arrived yet: a rotation or a rebuild in the middle of the slide must aim at it, not at the page we were on
   const pending = useRef<string | null>(null);
+  // false until the first pages are there
+  const placed = useRef(false);
   const lastPageIn = useRef<Partial<Record<SectionId, string>>>({});
   const [metrics, setMetrics] = useState<PagerMetrics>(EMPTY_METRICS);
   const arranging = useRef(false);
@@ -96,20 +98,29 @@ export function Pager({ pages: pageNodes, nav, aboveMain, children }: PagerProps
     if (!pager) return undefined;
     const read = () => {
       const next = [...pager.querySelectorAll<HTMLElement>(':scope > .page')].map((page) => ({ id: page.dataset.id ?? '', section: (page.dataset.section ?? 'apps') as SectionId }));
-      setPages((previous) => (samePages(previous, next) ? previous : next));
+      if (samePages(pagesRef.current, next)) return;
+      pagesRef.current = next;
+      // pages that moved (the PC changed the order of the tabs): back to ours before the browser reports anything from the old places
+      const index = next.findIndex((page) => page.id === (pending.current ?? activeIdRef.current));
+      if (placed.current && index >= 0) scrollToIndex(index, false);
+      setPages(next);
     };
     read();
     const observer = new MutationObserver(read);
     observer.observe(pager, { childList: true });
     return () => observer.disconnect();
-  }, []);
+  }, [scrollToIndex]);
 
-  // pages came or went: stay on the page we are on (its index may have moved); if it is gone, the first page of its section, else the first
+  // pages came or went: stay on the page we are on (its index may have moved); if it is gone, the first page of its section, else the
+  // first. The panel opens on the first one, whichever tab the PC put there.
   useLayoutEffect(() => {
-    if (!pages.length) return;
-    const wanted = pending.current ?? activeIdRef.current;
+    const first = pages[0];
+    if (!first) return;
+    const wanted = placed.current ? pending.current ?? activeIdRef.current : first.id;
+    placed.current = true;
     let target = pages.findIndex((page) => page.id === wanted);
     if (target === -1) {
+      pending.current = null;
       const section = wanted.replace(/-\d+$/, '');
       target = Math.max(0, pages.findIndex((page) => page.section === section));
     }

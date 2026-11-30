@@ -119,6 +119,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/manager/sections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose which tabs the panel shows, and in what order
+         * @description Apps is always among them. The panels read the layout again.
+         */
+        post: operations["managerSaveSections"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair-code": {
         parameters: {
             query?: never;
@@ -1168,6 +1188,8 @@ export interface components {
             /** @description with `in-use`, the macros that open or place the app */
             macros?: string[];
         };
+        /** @description the tabs the panel shows, in order */
+        Sections: ("apps" | "windows" | "sound" | "pc" | "power")[];
         /** @description Changes when a saved list does. Send the one you read: if the list changed meanwhile, the answer is `409` and nothing is written. A body without it saves over whatever is there. */
         Revision: number;
         Ok: {
@@ -1342,9 +1364,11 @@ export interface components {
             screens: number;
         };
         Layout: {
+            sections: components["schemas"]["Sections"];
             revisions: {
                 apps: components["schemas"]["Revision"];
                 shortcuts: components["schemas"]["Revision"];
+                sections: components["schemas"]["Revision"];
             };
             apps: components["schemas"]["TileKey"][];
             shortcuts: components["schemas"]["TileKey"][];
@@ -2151,6 +2175,52 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["CrossOrigin"];
             404: components["responses"]["NotFound"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerSaveSections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sections: components["schemas"]["Sections"];
+                    revision?: components["schemas"]["Revision"];
+                };
+            };
+        };
+        responses: {
+            /** @description saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sections: components["schemas"]["Sections"];
+                        revision: components["schemas"]["Revision"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            /** @description changed after it was read, or Energia cannot be hidden while an action is scheduled (`reason: scheduled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["TooLarge"];
             421: components["responses"]["BadHost"];
             429: components["responses"]["LockedOut"];
         };

@@ -35,6 +35,9 @@ const cases = [
   { name: 'manager apps: remove it', auth: 'manager', method: 'DELETE', path: '/api/manager/apps/{added}', status: 200 },
   { name: 'manager apps: removing it twice is 404', auth: 'manager', method: 'DELETE', path: '/api/manager/apps/{added}', status: 404 },
   { name: 'manager apps: the pairing code alone does not add', method: 'POST', path: '/api/manager/apps', body: { path: process.execPath }, status: 401 },
+  { name: 'manager tabs: choose them', auth: 'manager', method: 'POST', path: '/api/manager/sections', body: { sections: ['apps', 'windows', 'sound', 'pc', 'power'] }, status: 200 },
+  { name: 'manager tabs: without Apps is 400', auth: 'manager', method: 'POST', path: '/api/manager/sections', body: { sections: ['sound'] }, status: 400 },
+  { name: 'manager tabs: an old revision is 409', auth: 'manager', method: 'POST', path: '/api/manager/sections', body: { sections: ['apps'], revision: 1 }, status: 409 },
   { name: 'pair-code is the token', method: 'GET', path: '/api/pair-code', status: 200, check: (r, e) => e.assert.strictEqual(r.json.code, e.fixture.token) },
   { name: 'an unknown route is a JSON 404', method: 'GET', path: '/api/nope', status: 404, spec: false, check: (r, e) => e.assert.ok(typeof r.json.error === 'string') },
 
@@ -199,7 +202,7 @@ const cases = [
   { name: 'events: an unknown topic is 400', method: 'GET', path: '/api/events?topics=state,secrets', status: 400 },
 
   // ---- layout and editor (these change the config: they come last and put back what they changed)
-  { name: 'layout read', method: 'GET', path: '/api/layout', status: 200, check: (r, e) => e.assert.deepStrictEqual([r.json.apps, r.json.shortcuts, Object.keys(r.json.revisions).sort()], [[], [], ['apps', 'shortcuts']]) },
+  { name: 'layout read', method: 'GET', path: '/api/layout', status: 200, check: (r, e) => e.assert.deepStrictEqual([r.json.apps, r.json.shortcuts, r.json.sections.length, Object.keys(r.json.revisions).sort()], [[], [], 5, ['apps', 'sections', 'shortcuts']]) },
   { name: 'layout: unknown page is 400', method: 'POST', path: '/api/layout', body: { page: 'power', order: [] }, status: 400 },
   { name: 'layout: a malformed key is 400', method: 'POST', path: '/api/layout', body: { page: 'apps', order: ['a:ok', '../x'] }, status: 400 },
   { name: 'layout: more than 200 keys is 400', method: 'POST', path: '/api/layout', body: { page: 'apps', order: Array(201).fill('a:x') }, status: 400 },

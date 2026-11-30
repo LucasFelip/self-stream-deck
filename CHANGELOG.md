@@ -17,6 +17,8 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
   ainda está por vir). O celular mostra o botão com nome e ícone e nunca recebe o caminho do arquivo.
 - **Nome e imagem dos apps:** o gerenciador pode dar a qualquer app um nome e uma imagem (PNG) à sua escolha e voltar ao original; o painel mostra
   a troca na hora, em todo lugar onde o app aparece.
+- **Abas do painel:** o gerenciador pode esconder as abas que você não usa e mudar a ordem delas (a tela para isso ainda está por vir). O painel
+  abre na primeira, e uma aba escondida não consulta o PC. *Energia* não pode ser escondida com um desligamento agendado.
 
 ### Mudado
 

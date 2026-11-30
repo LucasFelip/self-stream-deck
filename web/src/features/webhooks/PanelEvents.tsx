@@ -38,8 +38,10 @@ export function PanelEvents() {
       if (event.kind === 'goto') {
         const page = pageOf(event.data);
         const rule = ruleOf(event.data);
+        // a tab the manager hid: nothing happens, and there is nothing to come back from
+        if (!page || !pagerRef.current.pages.some((shown) => (isSection(page) ? shown.section === page : shown.id === page))) continue;
         if (rule && !before.current.has(rule)) before.current.set(rule, pagerRef.current.activeId);
-        if (page) { if (isSection(page)) pagerRef.current.goTo(page); else pagerRef.current.goToPage(page); }
+        if (isSection(page)) pagerRef.current.goTo(page); else pagerRef.current.goToPage(page);
       } else if (event.kind === 'back') {
         const rule = ruleOf(event.data);
         const page = rule ? before.current.get(rule) : undefined;

@@ -137,6 +137,16 @@ impl AppState {
             counts: Mutex::new(HashMap::new()),
             since: stats::iso_now(),
         });
+        if state
+            .config
+            .locked()
+            .get("sections")
+            .is_some_and(|value| ssd_core::sections::check(value).is_none())
+        {
+            tracing::warn!(
+                "sections in config.json is not a valid list of tabs: every tab is shown"
+            );
+        }
         apps::load_cached(&state);
         state
     }

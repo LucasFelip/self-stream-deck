@@ -64,6 +64,7 @@ async function fakeDeck() {
     calls: [],
     down: false, // true: the PC "went away" (the state answers 503)
     layout: { apps: [], shortcuts: [] },
+    sections: ['apps', 'windows', 'sound', 'pc', 'power'], // the tabs the manager chose
     managerKey: 'chave-de-teste-do-gerenciador', // what /api/manager/* asks for
     // how many times each saved list changed; a test bumps one to play a save made on another phone
     revisions: { shortcuts: 1, macros: 1, apps: 1, layout: { apps: 1, shortcuts: 1 } },
@@ -188,7 +189,8 @@ data: ${JSON.stringify(sampleReply())}
         revisions: { shortcuts: model.revisions.shortcuts, macros: model.revisions.macros, apps: model.revisions.apps },
       });
     }
-    if (key === 'GET /api/layout') return sendJson(res, 200, { ...model.layout, revisions: { ...model.revisions.layout } });
+    const layoutNow = () => ({ ...model.layout, sections: model.sections, revisions: { ...model.revisions.layout, sections: 1 } });
+    if (key === 'GET /api/layout') return sendJson(res, 200, layoutNow());
     if (key === 'GET /api/manager/ping') {
       return req.headers['x-manager-key'] === model.managerKey ? sendJson(res, 200, { ok: true }) : sendJson(res, 401, { error: 'unauthorized' });
     }
@@ -200,7 +202,7 @@ data: ${JSON.stringify(sampleReply())}
       if (stale(model.revisions.layout[body.page])) return changed();
       model.layout = { ...model.layout, [body.page]: body.order };
       model.revisions.layout[body.page] += 1;
-      return sendJson(res, 200, { ...model.layout, revisions: { ...model.revisions.layout } });
+      return sendJson(res, 200, layoutNow());
     }
     if (key === 'GET /api/monitor/fps') return sendJson(res, 200, model.fps ?? null);
     if (key === 'GET /api/windows') return sendJson(res, 200, { windows: model.windows });

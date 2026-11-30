@@ -2886,3 +2886,138 @@ async fn removing_an_added_app_takes_its_name_and_picture_too() {
     assert!(!file.exists());
     assert_eq!(m.config()["appOverrides"], serde_json::json!({}));
 }
+
+// ---- the tabs of the panel
+
+async fn tabs(m: &Manager) -> serde_json::Value {
+    m.phone("/api/layout").await["sections"].clone()
+}
+
+#[tokio::test]
+async fn the_tabs_are_all_five_until_the_manager_chooses() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let all = serde_json::json!(["apps", "windows", "sound", "pc", "power"]);
+    assert_eq!(tabs(&m).await, all);
+    // a broken list in the file is the same as none
+    for broken in [r#"["sound"]"#, r#"["apps","apps"]"#, r#""apps""#, "[]"] {
+        let m = Manager::new(&format!(r#"{{"token":"tok","sections":{broken}}}"#)).await;
+        assert_eq!(tabs(&m).await, all, "{broken}");
+    }
+    let m = Manager::new(r#"{"token":"tok","sections":["pc","apps"]}"#).await;
+    assert_eq!(tabs(&m).await, serde_json::json!(["pc", "apps"]));
+}
+
+#[tokio::test]
+async fn only_the_manager_saves_a_valid_list_of_tabs_and_the_panels_are_told() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let seen = m.phone("/api/layout").await["revisions"]["sections"].clone();
+    let uri = "/api/manager/sections";
+    for bad in [
+        serde_json::json!({}),
+        serde_json::json!({ "sections": [] }),
+        serde_json::json!({ "sections": ["sound"] }),
+        serde_json::json!({ "sections": ["apps", "apps"] }),
+        serde_json::json!({ "sections": ["apps", "camera"] }),
+        serde_json::json!({ "sections": "apps" }),
+        serde_json::json!({ "sections": ["apps"], "revision": "x" }),
+    ] {
+        let (status, _) = m.ask("POST", uri, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(m.config().get("sections"), None);
+    assert!(events(&m.state).is_empty());
+    let phone = send(
+        &m.app,
+        "POST",
+        uri,
+        &[("x-token", "tok")],
+        r#"{"sections":["apps"]}"#,
+    )
+    .await;
+    assert_eq!(phone.status(), StatusCode::UNAUTHORIZED);
+
+    let (status, saved) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["sound", "apps"], "revision": seen }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(tabs(&m).await, serde_json::json!(["sound", "apps"]));
+    assert_eq!(events(&m.state).last().unwrap().0, "refresh");
+    // over an old revision: nothing written
+    let (status, _) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["apps"], "revision": seen }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(tabs(&m).await, serde_json::json!(["sound", "apps"]));
+    let (status, _) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["apps"], "revision": saved["revision"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    // moving keys keeps the tabs, and the answer of the layout carries them
+    let moved = body_of(
+        post(
+            &m.app,
+            "/api/layout",
+            r#"{"page":"apps","order":["a:one"]}"#,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(moved["sections"], serde_json::json!(["apps"]));
+}
+
+#[tokio::test]
+async fn energia_is_not_hidden_while_an_action_is_scheduled() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let scheduled = post(
+        &m.app,
+        "/api/power",
+        r#"{"action":"shutdown","confirm":true,"delaySec":600}"#,
+    )
+    .await;
+    assert_eq!(scheduled.status(), StatusCode::OK);
+    let uri = "/api/manager/sections";
+    let (status, answer) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["apps", "pc"] }),
+        )
+        .await;
+    assert_eq!(
+        (status, &answer["reason"]),
+        (StatusCode::CONFLICT, &serde_json::json!("scheduled"))
+    );
+    assert!(answer["error"].as_str().unwrap().contains("cancel"));
+    assert_eq!(m.config().get("sections"), None);
+    // moving it is fine
+    let (status, _) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["power", "apps"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        post(&m.app, "/api/power", r#"{"action":"cancel"}"#)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let (status, _) = m
+        .ask("POST", uri, serde_json::json!({ "sections": ["apps"] }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
