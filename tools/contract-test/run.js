@@ -118,6 +118,13 @@ const WEBHOOK_KEY = 'contract-webhook-key-0123456789ab';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A port nobody holds, asked of the system: a fixed range met services of Windows (Delivery Optimization listens on 7680).
+const freePort = () => new Promise((resolve, reject) => {
+  const server = require('node:net').createServer();
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
+});
+
 async function startAgent(port, overrides) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ssd-contract-'));
   fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ ...clone(fixture.config), token: fixture.token, webhookKey: WEBHOOK_KEY, ...overrides, port }));
@@ -463,14 +470,13 @@ async function uiHarnessChecks() {
         console.error('Build the agent (cargo build --release in agent/) and the interface (npm run build in web/) first, or set SSD_AGENT_EXE.');
         process.exit(2);
       }
-      const base = 7600 + (process.pid % 100) * 2;
-      const main = await startAgent(base, {});
-      const locked = await startAgent(base + 1, { editor: false, powerControls: false });
+      const main = await startAgent(await freePort(), {});
+      const locked = await startAgent(await freePort(), { editor: false, powerControls: false });
       inProc = { close: () => { main.close(); locked.close(); } };
       targets = { default: main, locked };
       canOs = true;
       makeFresh = async () => {
-        const fresh = await startAgent(base + 300 + (process.pid % 50), {});
+        const fresh = await startAgent(await freePort(), {});
         return fresh;
       };
     }
