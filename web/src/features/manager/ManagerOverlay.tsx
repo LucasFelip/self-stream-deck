@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Overlay } from '../../ui/Overlay';
 import { AppsScreen } from './AppsScreen';
 import { onFiles } from './bridge';
+import { TabsScreen } from './TabsScreen';
 import { managerKey } from './managerKey';
 import { managerStore } from './managerStore';
 import { useConfirm } from './useConfirm';
+
+type Screen = 'apps' | 'tabs';
+const SCREENS: ReadonlyArray<readonly [Screen, string]> = [['apps', 'Apps'], ['tabs', 'Abas']];
 
 /** The manager's screen, in the window of the PC only: nothing of it exists where no key was handed over. */
 export function ManagerOverlay() {
@@ -13,6 +17,7 @@ export function ManagerOverlay() {
   const confirm = useConfirm();
   const [incoming, setIncoming] = useState<string[] | null>(null);
   const dirty = useRef(false);
+  const [screen, setScreen] = useState<Screen>('apps');
 
   const allowed = key !== null;
   // files dragged into the window open the screen, wherever the person was
@@ -20,6 +25,7 @@ export function ManagerOverlay() {
     if (!allowed) return undefined;
     return onFiles((paths) => {
       managerStore.open();
+      setScreen('apps');
       setIncoming((waiting) => [...(waiting ?? []), ...paths]);
     });
   }, [allowed]);
@@ -33,13 +39,30 @@ export function ManagerOverlay() {
     });
   }, [confirm]);
 
+  const show = (next: Screen) => {
+    if (next === screen) return;
+    if (!dirty.current) { setScreen(next); return; }
+    confirm({
+      title: 'Descartar alterações?', cancel: 'Continuar editando', confirm: 'Descartar',
+      body: <p>O que você mudou no app ainda não foi salvo.</p>,
+      onConfirm: () => { dirty.current = false; setScreen(next); },
+    });
+  };
+
   const onDirty = useCallback((next: boolean) => { dirty.current = next; }, []);
   const taken = useCallback(() => setIncoming(null), []);
 
   if (!allowed) return null;
   return (
-    <Overlay open={open} title="Apps do PC" onClose={close}>
-      {open && <AppsScreen incoming={incoming} onIncomingTaken={taken} onDirty={onDirty} />}
+    <Overlay open={open} title="Gerenciador do PC" onClose={close}>
+      {open && (
+        <div className="mg-screens">
+          <div className="ed-tabs">
+            {SCREENS.map(([id, text]) => <button key={id} type="button" className="chip big-chip" data-screen={id} aria-pressed={id === screen} onClick={() => show(id)}>{text}</button>)}
+          </div>
+          {screen === 'apps' ? <AppsScreen incoming={incoming} onIncomingTaken={taken} onDirty={onDirty} /> : <TabsScreen />}
+        </div>
+      )}
     </Overlay>
   );
 }

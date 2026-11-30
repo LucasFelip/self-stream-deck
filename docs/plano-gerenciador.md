@@ -339,7 +339,7 @@ task concluída antes dela (o da T00 parte da `main`). Push e PR (um por branch,
 | T06 | Concluída (29/11) | `check --full` ok na 2ª vez (na 1ª falhou um teste de navegador da T02, que tocava antes de a tecla existir; a espera foi corrigida); troca vista no celular em menos de 0,5 s | — | `feat/gerenciador-t06-nome-imagem` |
 | T07 | Concluída (29/11) | `check --full` ok; no agente de mentira a mudança de abas aparece no celular em menos de 0,5 s | — | `feat/gerenciador-t07-abas` |
 | T08 | Feita (29/11), falta T08.2 | `check --full` ok; tela conferida no navegador; seletor do Windows conferido na janela real | T08.1 confirmado por você (dois programas escolhidos; escolher um atalho não foi conferido); **T08.2 pendente** | `feat/gerenciador-t08-tela-apps` |
-| T09 | Pendente | | — | |
+| T09 | Concluída (29/11) | testes de navegador ok no `check --full`; o teste de contrato falhou por porta ocupada pelo Windows (corrigida) e as demais etapas passaram em nova execução; no agente de mentira o celular segue em menos de 0,5 s | — | `feat/gerenciador-t09-tela-abas` |
 | T10 | Pendente | | — | |
 | T11 | Pendente | | T11.2–T11.4, T11.6, T11.7 | |
 

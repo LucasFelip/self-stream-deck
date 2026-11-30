@@ -23,7 +23,7 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
   const browsers = [];
   const DEFAULT_APPS = deck.model.apps;
   const reset = () => {
-    Object.assign(deck.model, { apps: DEFAULT_APPS, hidden: [], refuse: {}, inUse: {}, managerFails: 0, uploads: {}, managerKey: 'chave-de-teste-do-gerenciador' });
+    Object.assign(deck.model, { apps: DEFAULT_APPS, hidden: [], refuse: {}, inUse: {}, managerFails: 0, uploads: {}, managerKey: 'chave-de-teste-do-gerenciador', refuseTabs: null, sections: ['apps', 'windows', 'sound', 'pc', 'power'] });
     deck.model.calls.length = 0;
   };
 
@@ -376,6 +376,120 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
         await press('.overlay:not([hidden]) .overlay-close');
         await page.waitFor(`document.querySelector('.mg-apps') === null || document.querySelector('.mg-apps').closest('.overlay').hidden`, 'closed');
         assert.deepStrictEqual(page.errors, []);
+      } finally { w.close(); }
+    });
+
+    const ALL = ['apps', 'windows', 'sound', 'pc', 'power'];
+    const tabsScreen = async (w) => {
+      await w.screen();
+      await w.click('.mg-screens [data-screen="tabs"]');
+      await w.page.waitFor(`document.querySelectorAll('.mg-tab').length === 5`, 'the tabs screen');
+    };
+    const tabRows = (w) => w.page.eval(`[...document.querySelectorAll('.mg-tab')].map((r) => r.dataset.tab + (r.classList.contains('off') ? ' off' : ''))`);
+    const bar = (w) => w.page.eval(`[...document.querySelectorAll('#tabs .tab')].map((t) => t.dataset.section)`);
+    const saved = async (w, sections) => {
+      await w.page.waitFor(`JSON.stringify([...document.querySelectorAll('#tabs .tab')].map((t) => t.dataset.section)) === ${JSON.stringify(JSON.stringify(sections))} && !document.querySelector('.mg-switch[aria-label*="Energia"]').disabled`, `the tabs ${sections}`, 6000);
+      assert.deepStrictEqual(deck.model.sections, sections);
+    };
+
+    await test('T09.1 each tab has a switch, and Apps stays on with the reason', async () => {
+      reset();
+      const w = await open();
+      try {
+        await tabsScreen(w);
+        const switches = await w.page.eval(`[...document.querySelectorAll('.mg-tab')].map((r) => ({ tab: r.dataset.tab, on: r.querySelector('.mg-switch').getAttribute('aria-checked'), locked: r.querySelector('.mg-switch').disabled, note: r.querySelector('small').textContent }))`);
+        assert.deepStrictEqual(switches.map((s) => [s.tab, s.on, s.locked]), ALL.map((tab) => [tab, 'true', tab === 'apps']));
+        assert.match(switches[0].note, /sempre aparece/);
+        await w.click('.mg-tab[data-tab="sound"] .mg-switch');
+        await saved(w, ['apps', 'windows', 'pc', 'power']);
+        assert.deepStrictEqual(await tabRows(w), ['apps', 'windows', 'pc', 'power', 'sound off']);
+        await w.click('.mg-tab[data-tab="sound"] .mg-switch');
+        await saved(w, ['apps', 'windows', 'pc', 'power', 'sound']);
+        assert.deepStrictEqual(w.page.errors, []);
+      } finally { w.close(); }
+    });
+
+    await test('T09.2 dragging with the mouse and the up and down buttons change the order, and the panel follows', async () => {
+      reset();
+      const w = await open();
+      try {
+        await tabsScreen(w);
+        const mouse = async (from, to) => {
+          const at = (tab) => w.page.center(`.mg-tab[data-tab="${tab}"] .ed-main`);
+          const [a, b] = [await at(from), await at(to)];
+          await w.page.mouse('mousePressed', a.x, a.y);
+          for (let step = 1; step <= 8; step += 1) await w.page.mouse('mouseMoved', a.x + ((b.x - a.x) * step) / 8, a.y + ((b.y - a.y) * step) / 8);
+          await w.page.mouse('mouseReleased', b.x, b.y);
+        };
+        await mouse('power', 'apps');
+        await saved(w, ['power', 'apps', 'windows', 'sound', 'pc']);
+        await mouse('power', 'sound');
+        await saved(w, ['apps', 'windows', 'sound', 'power', 'pc']);
+        await w.click('.mg-tab[data-tab="pc"] [aria-label="Subir PC"]');
+        await saved(w, ['apps', 'windows', 'sound', 'pc', 'power']);
+        await w.click('.mg-tab[data-tab="apps"] [aria-label="Descer Apps"]');
+        await saved(w, ['windows', 'apps', 'sound', 'pc', 'power']);
+        assert.strictEqual(await w.page.eval(`document.querySelector('.mg-tab[data-tab="windows"] [aria-label^="Subir"]').disabled && document.querySelector('.mg-tab[data-tab="power"] [aria-label^="Descer"]').disabled`), true);
+        // a press without a drag changes nothing
+        const before = posts(deck, '/api/manager/sections').length;
+        const still = await w.page.center('.mg-tab[data-tab="sound"] .ed-main');
+        await w.page.mouse('mousePressed', still.x, still.y);
+        await w.page.mouse('mouseReleased', still.x, still.y);
+        await sleep(400);
+        assert.strictEqual(posts(deck, '/api/manager/sections').length, before);
+        assert.deepStrictEqual(w.page.errors, []);
+      } finally { w.close(); }
+    });
+
+    await test('T09.3 a refusal of the PC is explained in words and the screen shows what the PC has', async () => {
+      reset();
+      const w = await open();
+      try {
+        await tabsScreen(w);
+        deck.model.refuseTabs = 'scheduled';
+        await w.click('.mg-tab[data-tab="power"] .mg-switch');
+        await w.page.waitFor(`/Cancele a contagem antes de esconder a aba Energia/.test(document.getElementById('mg-tabs-problem')?.textContent ?? '')`, 'the words');
+        await w.page.waitFor(`document.querySelector('.mg-tab[data-tab="power"] .mg-switch').getAttribute('aria-checked') === 'true'`, 'back on');
+        assert.deepStrictEqual(await bar(w), ALL);
+        deck.model.refuseTabs = null;
+        // changed somewhere else meanwhile: the new list shows, and the next change works
+        deck.model.sections = ['apps', 'pc'];
+        deck.model.tabsRevision += 1;
+        await w.click('.mg-tab[data-tab="sound"] .mg-switch');
+        await w.page.waitFor(`/mudadas em outro lugar/.test(document.getElementById('mg-tabs-problem')?.textContent ?? '')`, 'the conflict');
+        await w.page.waitFor(`document.querySelectorAll('.mg-tab.off').length === 3`, 'the list of the PC');
+        await w.click('.mg-tab[data-tab="sound"] .mg-switch');
+        await saved(w, ['apps', 'pc', 'sound']);
+        assert.strictEqual(await w.page.eval(`Boolean(document.getElementById('mg-tabs-problem'))`), false);
+        deck.model.managerFails = 500;
+        await w.click('.mg-tab[data-tab="pc"] .mg-switch');
+        await w.page.waitFor(`/o disco do PC falhou/.test(document.getElementById('mg-tabs-problem')?.textContent ?? '')`, 'the error');
+        assert.deepStrictEqual(await bar(w), ['apps', 'pc', 'sound']);
+      } finally { w.close(); }
+    });
+
+    await test('T09.4 "Restaurar padrão" brings back the five tabs; leaving the apps with changes asks first', async () => {
+      reset();
+      deck.model.sections = ['power', 'apps'];
+      const w = await open();
+      try {
+        await w.screen();
+        await w.typeInto('#mg-name', 'Mudado');
+        await w.click('.mg-screens [data-screen="tabs"]');
+        assert.match(await w.sheet(), /Descartar alterações\?/);
+        await w.click('.mg-cancel');
+        await w.noSheet();
+        assert.strictEqual(await w.value('#mg-name'), 'Mudado');
+        await w.click('.mg-screens [data-screen="tabs"]');
+        await w.click('.mg-confirm');
+        await w.page.waitFor(`document.querySelectorAll('.mg-tab').length === 5`, 'the tabs screen');
+        await w.click('#mg-tabs-default');
+        await saved(w, ALL);
+        assert.strictEqual(await w.page.eval(`document.getElementById('mg-tabs-default').disabled`), true);
+        // files dragged in from here go to the apps screen
+        await w.files(['C:\\a\\Arrastado.exe']);
+        await w.toast('App adicionado');
+        assert.strictEqual(await w.page.eval(`document.querySelector('.mg-screens [data-screen="apps"]').getAttribute('aria-pressed')`), 'true');
       } finally { w.close(); }
     });
 

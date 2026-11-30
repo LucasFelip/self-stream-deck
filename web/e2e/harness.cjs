@@ -129,6 +129,8 @@ data: ${JSON.stringify(value)}
   model.inUse = {}; // app id -> the macros that keep it from being removed
   model.managerFails = 0; // not zero: every manager change answers this status
   model.uploads = {}; // app id -> the bytes of the picture the manager sent
+  model.refuseTabs = null; // 'scheduled': saving the tabs is refused for that reason
+  model.tabsRevision = 1;
   // the phone camera as the PC webcam: what the PC says about the stream, whether anybody uses the picture, and the direct virtual camera
   model.direct = { name: 'Stream Deck Camera', installed: false, inUse: false, busy: false };
   model.cameraStatus = { live: false, fps: 0, kbps: 0, viewers: 0, wanted: false, ageMs: null };
@@ -248,9 +250,19 @@ data: ${JSON.stringify(sampleReply())}
         revisions: { shortcuts: model.revisions.shortcuts, macros: model.revisions.macros, apps: model.revisions.apps },
       });
     }
-    const layoutNow = () => ({ ...model.layout, sections: model.sections, revisions: { ...model.revisions.layout, sections: 1 } });
+    const layoutNow = () => ({ ...model.layout, sections: model.sections, revisions: { ...model.revisions.layout, sections: model.tabsRevision } });
     if (key === 'GET /api/layout') return sendJson(res, 200, layoutNow());
     if (url.pathname.startsWith('/api/manager/apps')) return managerRoute(req, res, url, body);
+    if (key === 'POST /api/manager/sections') {
+      if (req.headers['x-manager-key'] !== model.managerKey) return sendJson(res, 401, { error: 'unauthorized' });
+      if (model.managerFails) return sendJson(res, model.managerFails, { error: 'o disco do PC falhou' });
+      if (model.refuseTabs) return sendJson(res, 409, { error: 'refused', reason: model.refuseTabs });
+      if (body.revision !== undefined && body.revision !== model.tabsRevision) return sendJson(res, 409, { error: 'changed' });
+      model.sections = body.sections;
+      model.tabsRevision += 1;
+      sendJson(res, 200, { sections: model.sections, revision: model.tabsRevision });
+      return model.pushPanel('refresh');
+    }
     if (key === 'GET /api/manager/ping') {
       return req.headers['x-manager-key'] === model.managerKey ? sendJson(res, 200, { ok: true }) : sendJson(res, 401, { error: 'unauthorized' });
     }
@@ -499,6 +511,8 @@ async function launchBrowser({ width = 412, height = 915 } = {}) {
         await send('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...(text ? { text } : {}) });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
       },
+      /** a mouse button pressed, moved or released at a point */
+      mouse: (type, x, y) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }),
       /** text typed into whatever has the focus */
       type: (text) => send('Input.insertText', { text }),
       /** a PNG of the page, written to `file` (for looking at a layout by hand) */

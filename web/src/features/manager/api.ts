@@ -1,6 +1,7 @@
 /** The manager's requests. Each one carries the key of the moment: a restarted PC program has handed over a new one. */
 import { call, client } from '../../api/client';
 import { managerKey } from './managerKey';
+import type { SectionId } from '../../shell/sections';
 import { Refused, type Change, type ManagedApp } from './model';
 
 const headers = () => ({ 'X-Manager-Key': managerKey.get() ?? '' });
@@ -51,6 +52,10 @@ export async function applyChange(id: string, change: Change): Promise<void> {
       break;
   }
 }
+
+export const saveSections = async (sections: SectionId[], revision: number | undefined): Promise<void> => {
+  await answer(client.POST('/api/manager/sections', { body: { sections, revision }, headers: headers() }));
+};
 
 /** Hiding is the same list the phone's editor keeps, saved on the revision just read. */
 export async function setHidden(id: string, hidden: boolean): Promise<void> {

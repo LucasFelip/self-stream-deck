@@ -85,6 +85,8 @@ O **gerenciador** (`ssd-manager.exe`, ainda fora do instalador: veja [desenvolvi
 - Em cada app dá para mudar o **nome** e a **imagem** (PNG, JPG, WebP ou ICO) e voltar aos originais. Nos que você adicionou, também os **argumentos** e a **pasta inicial**.
 - **Ocultar** tira o botão do celular; **Remover** apaga um app que você adicionou (o programa continua no PC). Um app usado numa macro precisa sair dela antes.
 
+Na parte **Abas** você escolhe quais abas o celular mostra e a ordem delas (arrastando ou pelas setas); *Apps* sempre aparece e *Energia* não pode ser escondida com um desligamento agendado.
+
 Tudo aparece nos celulares na hora. Aberto como administrador, o gerenciador não aceita arrastar arquivos (é uma regra do Windows) e avisa.
 
 ## Notificações

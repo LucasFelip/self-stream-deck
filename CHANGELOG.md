@@ -16,6 +16,8 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
 - **Tela *Apps do PC*** no gerenciador: acrescente um programa ou atalho (`.exe` ou `.lnk`) pelo botão *Adicionar app* ou arrastando para a janela,
   mude o nome, a imagem (PNG, JPG, WebP ou ICO), os argumentos e a pasta, oculte ou remova. O celular mostra a troca na hora e nunca recebe o
   caminho do arquivo.
+- **Tela *Abas*** no gerenciador: ligue só as abas que usa e mude a ordem arrastando ou pelas setas; *Restaurar padrão* volta às cinco. *Apps* sempre
+  aparece.
 - **Abas do painel:** o gerenciador pode esconder as abas que você não usa e mudar a ordem delas (a tela para isso ainda está por vir). O painel
   abre na primeira, e uma aba escondida não consulta o PC. *Energia* não pode ser escondida com um desligamento agendado.
 
