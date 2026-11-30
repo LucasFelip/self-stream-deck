@@ -657,6 +657,28 @@ button.chip:active { background: var(--border); }
 .mg-screens > section { flex: 1; min-height: 0; }
 .mg-screens .ed-tabs .chip { cursor: pointer; }
 .mg-hint { font-size: 0.66rem; text-align: center; }
+/* the preview: a phone drawn at its own size and shrunk to the room, beside the properties */
+.mg-preview { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+.mg-preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.mg-preview-bar .ed-add { height: 40px; padding: 0 14px; }
+.mg-room { display: grid; flex: 1; place-items: center; min-width: 0; min-height: 160px; overflow: hidden; }
+.mg-sizer { position: relative; }
+.mg-phone { position: absolute; top: 0; left: 0; display: flex; overflow: hidden; border: 1px solid var(--border); border-radius: 18px; background: var(--bg); transform-origin: 0 0; }
+.mg-phone.portrait { flex-direction: column-reverse; }
+.mg-phone-tabs { display: flex; flex: none; gap: 2px; touch-action: none; }
+.mg-phone.landscape .mg-phone-tabs { flex-direction: column; width: var(--mg-rail); padding: 2px 1px; border-right: 1px solid var(--border); }
+.mg-phone.portrait .mg-phone-tabs { flex-direction: row; height: var(--mg-bar); padding: 0 2px; border-top: 1px solid var(--border); }
+.mg-phone.landscape .mg-phone-tabs .tab { flex: none; width: 100%; height: 46px; }
+.mg-phone.portrait .mg-phone-tabs .tab { flex: 1 1 0; height: auto; margin: 3px 2px; }
+.mg-phone-tabs .tab { cursor: grab; }
+.mg-phone-tabs .tab.over, .mg-phone-tabs .tab[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mg-phone-page { flex: 1; min-width: 0; min-height: 0; padding: 12px 16px; }
+.mg-phone.portrait .mg-phone-page { margin-top: var(--mg-strip); }
+.mg-phone-page.scroll { overflow-y: auto; }
+.mg-phone-page .grid { height: 100%; touch-action: none; }
+.mg-phone-page.scroll .grid { height: auto; grid-template-rows: repeat(var(--rows, 2), var(--tile-h, 96px)); }
+.mg-key { cursor: grab; user-select: none; -webkit-user-select: none; }
+.mg-key.selected { outline: 3px solid var(--accent); outline-offset: -3px; }
 .mg-tabs { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 640px; margin: 0 auto; overflow-y: auto; }
 .mg-tab-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .mg-tab { user-select: none; -webkit-user-select: none; }
@@ -690,6 +712,7 @@ button.chip:active { background: var(--border); }
 /* --- portrait / narrow, for the sheets declared after the first block (same specificity: this one has to come later) ---- */
 
 @media (orientation: portrait) {
+  .mg-preview .mg-room { flex: none; height: 46vh; }
   .camera-page, .editor-page { display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; scrollbar-width: none; }
   .camera-page::-webkit-scrollbar, .editor-page::-webkit-scrollbar { display: none; }
   .camera-page > *, .editor-page > * { flex: none; }

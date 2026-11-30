@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Overlay } from '../../ui/Overlay';
 import { AppsScreen } from './AppsScreen';
 import { onFiles } from './bridge';
+import { PreviewScreen } from './PreviewScreen';
 import { TabsScreen } from './TabsScreen';
 import { managerKey } from './managerKey';
 import { managerStore } from './managerStore';
 import { useConfirm } from './useConfirm';
 
-type Screen = 'apps' | 'tabs';
-const SCREENS: ReadonlyArray<readonly [Screen, string]> = [['apps', 'Apps'], ['tabs', 'Abas']];
+type Screen = 'preview' | 'apps' | 'tabs';
+const SCREENS: ReadonlyArray<readonly [Screen, string]> = [['preview', 'Painel'], ['apps', 'Apps'], ['tabs', 'Abas']];
 
 /** The manager's screen, in the window of the PC only: nothing of it exists where no key was handed over. */
 export function ManagerOverlay() {
@@ -17,15 +18,17 @@ export function ManagerOverlay() {
   const confirm = useConfirm();
   const [incoming, setIncoming] = useState<string[] | null>(null);
   const dirty = useRef(false);
-  const [screen, setScreen] = useState<Screen>('apps');
+  const [screen, setScreen] = useState<Screen>('preview');
 
   const allowed = key !== null;
   // files dragged into the window open the screen, wherever the person was
   useEffect(() => {
     if (!allowed) return undefined;
     return onFiles((paths) => {
+      // dropped on the deck: the list shows what came in; on the tabs, which have no apps, too
+      const closed = !managerStore.isOpen();
+      setScreen((now) => (closed || now === 'tabs' ? 'apps' : now));
       managerStore.open();
-      setScreen('apps');
       setIncoming((waiting) => [...(waiting ?? []), ...paths]);
     });
   }, [allowed]);
@@ -60,7 +63,9 @@ export function ManagerOverlay() {
           <div className="ed-tabs">
             {SCREENS.map(([id, text]) => <button key={id} type="button" className="chip big-chip" data-screen={id} aria-pressed={id === screen} onClick={() => show(id)}>{text}</button>)}
           </div>
-          {screen === 'apps' ? <AppsScreen incoming={incoming} onIncomingTaken={taken} onDirty={onDirty} /> : <TabsScreen />}
+          {screen === 'preview' && <PreviewScreen incoming={incoming} onIncomingTaken={taken} onDirty={onDirty} />}
+          {screen === 'apps' && <AppsScreen incoming={incoming} onIncomingTaken={taken} onDirty={onDirty} />}
+          {screen === 'tabs' && <TabsScreen />}
         </div>
       )}
     </Overlay>

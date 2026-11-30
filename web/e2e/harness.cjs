@@ -234,7 +234,8 @@ data: ${JSON.stringify(sampleReply())}
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
       return res.end(model.icons[url.pathname.slice('/api/icon/'.length)]);
     }
-    if (key === 'GET /api/apps') return sendJson(res, 200, { host: 'PC-TESTE', apps: model.apps.filter((app) => !model.hidden.includes(app.id)) });
+    // like the agent: only the id, the name and the icon, and a picture the manager sent counts as one
+    if (key === 'GET /api/apps') return sendJson(res, 200, { host: 'PC-TESTE', apps: model.apps.filter((app) => !model.hidden.includes(app.id)).map((app) => ({ id: app.id, name: app.name, hasIcon: Boolean(app.hasIcon || model.uploads?.[app.id]), iconVersion: app.iconVersion || '' })) });
     if (key === 'GET /api/state') return model.down ? sendJson(res, 503, { error: 'down' }) : sendJson(res, 200, model.state);
     if (key === 'GET /api/shortcuts') return sendJson(res, 200, { shortcuts: model.shortcuts.map(({ id, label, display }) => ({ id, label, display })) });
     if (key === 'GET /api/macros') return sendJson(res, 200, { macros: model.macros.map((macro) => ({ id: macro.id, label: macro.label, page: macro.page || 'shortcuts', steps: Array.isArray(macro.steps) ? macro.steps.length : macro.steps })) });

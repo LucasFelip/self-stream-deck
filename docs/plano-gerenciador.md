@@ -340,7 +340,7 @@ task concluída antes dela (o da T00 parte da `main`). Push e PR (um por branch,
 | T07 | Concluída (29/11) | `check --full` ok; no agente de mentira a mudança de abas aparece no celular em menos de 0,5 s | — | `feat/gerenciador-t07-abas` |
 | T08 | Feita (29/11), falta T08.2 | `check --full` ok; tela conferida no navegador; seletor do Windows conferido na janela real | T08.1 confirmado por você (dois programas escolhidos; escolher um atalho não foi conferido); **T08.2 pendente** | `feat/gerenciador-t08-tela-apps` |
 | T09 | Concluída (29/11) | testes de navegador ok no `check --full`; o teste de contrato falhou por porta ocupada pelo Windows (corrigida) e as demais etapas passaram em nova execução; no agente de mentira o celular segue em menos de 0,5 s | — | `feat/gerenciador-t09-tela-abas` |
-| T10 | Pendente | | — | |
+| T10 | Concluída (29/11) | testes de navegador ok no `check --full`; um teste do gerenciador falhou de vez em quando (o servidor de mentira respondia em pedaços; corrigido, 200 repetições sem falha) e as demais etapas passaram em nova execução | — | `feat/gerenciador-t10-previa` |
 | T11 | Pendente | | T11.2–T11.4, T11.6, T11.7 | |
 
 ### Pendências anotadas

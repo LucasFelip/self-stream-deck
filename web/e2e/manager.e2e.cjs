@@ -28,11 +28,11 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
   };
 
   /** the window of the PC: 1280×720, with the key handed over */
-  const open = async ({ width = 1280, height = 720, key = true } = {}) => {
+  const open = async ({ width = 1280, height = 720, key = true, keys = 6 } = {}) => {
     const browser = await launchBrowser({ width, height });
     browsers.push(browser);
     const page = await browser.open(`${deck.url}/`, { script: WINDOW });
-    await page.waitFor(`document.querySelectorAll('.tile[data-key]').length >= 6`, 'the keys');
+    await page.waitFor(`document.querySelectorAll('.tile[data-key]').length >= ${keys}`, 'the keys');
     await page.waitFor(`document.body.dataset.state === 'online'`, 'online', 9000);
     const hand = (value = deck.model.managerKey) => page.eval(`(() => { window.__ssdManagerKey = ${JSON.stringify(value)}; window.dispatchEvent(new Event('ssd-manager-key')); })()`);
     if (key) await hand();
@@ -50,6 +50,7 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
     })()`);
     const screen = async () => {
       await click('#manager-status');
+      await click('.mg-screens [data-screen="apps"]');
       await page.waitFor(`document.querySelectorAll('.mg-row').length >= 6 && !document.querySelector('.mg-apps').closest('.overlay').hidden`, 'the apps screen', 8000);
     };
     const isOpen = () => page.eval(`Boolean(document.querySelector('.mg-apps')) && !document.querySelector('.mg-apps').closest('.overlay').hidden`);
@@ -104,7 +105,7 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
         await w.page.waitFor(`document.getElementById('manager-status')`, 'the badge');
         await w.click('#menu');
         await w.page.eval(`[...document.querySelectorAll('#menu-pop button')].find((b) => b.textContent.trim() === 'Apps do PC').click()`);
-        await w.page.waitFor(`document.querySelectorAll('.mg-row').length === 6`, 'the screen from the menu');
+        await w.page.waitFor(`document.querySelectorAll('.mg-key[data-preview-key^="a:"]').length === 6`, 'the screen from the menu');
         assert.strictEqual(await w.page.eval('Deck.back()'), true);
         assert.strictEqual(await w.isOpen(), false);
         await w.screen();
@@ -353,7 +354,8 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
       const press = async (selector, key = 'Enter') => { await tabTo(selector); await page.key(key); };
       try {
         await press('#manager-status');
-        await page.waitFor(`document.activeElement?.id === 'mg-add'`, 'the focus on "Adicionar app"', 8000);
+        await press('.mg-screens [data-screen="apps"]');
+        await tabTo('#mg-add');
         await page.key('Enter');
         assert.deepStrictEqual(await page.eval('window.__asked'), ['pick-programs']);
         await w.files(['C:\\a\\Teclado.exe']);
@@ -490,6 +492,183 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
         await w.files(['C:\\a\\Arrastado.exe']);
         await w.toast('App adicionado');
         assert.strictEqual(await w.page.eval(`document.querySelector('.mg-screens [data-screen="apps"]').getAttribute('aria-pressed')`), 'true');
+      } finally { w.close(); }
+    });
+
+    /** columns, rows and the keys in order, of the grid under the selector */
+    const gridOf = (page, grid, key) => page.eval(`(() => {
+      const element = document.querySelector(${JSON.stringify(grid)});
+      const style = getComputedStyle(element);
+      return { cols: style.gridTemplateColumns.split(' ').length, cells: element.children.length, keys: [...element.querySelectorAll('[${key}]')].map((k) => k.getAttribute('${key}')) };
+    })()`);
+    const painel = async (w) => {
+      await w.click('#manager-status');
+      await w.page.waitFor(`document.querySelectorAll('.mg-key').length >= 1`, 'the preview', 8000);
+      await sleep(500);
+    };
+    const previewKeys = (w) => w.page.eval(`[...document.querySelectorAll('.mg-key')].map((k) => k.dataset.previewKey)`);
+    const dragOn = async (w, from, to) => {
+      const [a, b] = [await w.page.center(from), await w.page.center(to)];
+      await w.page.mouse('mousePressed', a.x, a.y);
+      for (let step = 1; step <= 8; step += 1) await w.page.mouse('mouseMoved', a.x + ((b.x - a.x) * step) / 8, a.y + ((b.y - a.y) * step) / 8);
+      await w.page.mouse('mouseReleased', b.x, b.y);
+    };
+    const many = (count) => Array.from({ length: count }, (_, i) => ({ id: `p${i}`, name: `Programa ${i}`, hasIcon: false, iconVersion: '' }));
+
+    await test('T10.1 with 4, 13 and 30 apps the preview has the columns, rows and order of the panel at 915×412 and 412×915', async () => {
+      for (const count of [4, 13, 30]) {
+        reset();
+        deck.model.apps = many(count);
+        deck.model.layout = { apps: [`a:p${count - 1}`, 'c:camera', 'a:p1'], shortcuts: [] };
+        const w = await open({ keys: count + 1 });
+        try {
+          await painel(w);
+          for (const [orientation, width, height] of [['landscape', 915, 412], ['portrait', 412, 915]]) {
+            const phone = await open({ width, height, key: false, keys: count + 1 });
+            try {
+              await phone.page.waitFor(`document.querySelectorAll('.page[data-section="apps"] .tile[data-key]').length === ${count + 1}`, 'the keys of the phone');
+              await sleep(500);
+              await w.click(`.mg-preview [data-orientation="${orientation}"]`);
+              await sleep(300);
+              const real = await gridOf(phone.page, '.page[data-section="apps"] .grid', 'data-key');
+              const drawn = await gridOf(w.page, '.mg-phone .grid', 'data-preview-key');
+              assert.deepStrictEqual(drawn, real, `${count} apps, ${orientation}`);
+            } finally { phone.close(); }
+          }
+        } finally { deck.model.layout = { apps: [], shortcuts: [] }; w.close(); }
+      }
+    });
+
+    await test('T10.2 dragging a key with the mouse swaps it with another, or takes it to the end on an empty place, and the panel follows', async () => {
+      reset();
+      const w = await open();
+      try {
+        await painel(w);
+        const start = await previewKeys(w);
+        await dragOn(w, `.mg-key[data-preview-key="${start[0]}"]`, `.mg-key[data-preview-key="${start[2]}"]`);
+        const swapped = [start[2], start[1], start[0], ...start.slice(3)];
+        const shows = async (expected) => {
+          await w.page.waitFor(`JSON.stringify([...document.querySelectorAll('.mg-key')].map((k) => k.dataset.previewKey)) === ${JSON.stringify(JSON.stringify(expected))} && JSON.stringify([...document.querySelectorAll('.page[data-section="apps"] .tile[data-key]')].map((k) => k.dataset.key)) === ${JSON.stringify(JSON.stringify(expected))}`, `the order ${expected}`, 4000);
+          assert.deepStrictEqual(deck.model.layout.apps, expected);
+        };
+        await shows(swapped);
+        assert.strictEqual(typeof posts(deck, '/api/layout').at(-1).body.revision, 'number');
+        await dragOn(w, `.mg-key[data-preview-key="${swapped[1]}"]`, '.mg-phone .slot');
+        await shows([swapped[0], ...swapped.slice(2), swapped[1]]);
+        // another phone moved the keys first: said, and the order of the PC shows
+        deck.model.layout = { apps: [...start].reverse(), shortcuts: [] };
+        deck.model.revisions.layout.apps += 1;
+        await dragOn(w, `.mg-key[data-preview-key="${swapped[0]}"]`, `.mg-key[data-preview-key="${swapped[2]}"]`);
+        await w.page.waitFor(`/mudada em outro painel/.test(document.getElementById('toast').textContent)`, 'the notice');
+        await shows([...start].reverse());
+        assert.deepStrictEqual(w.page.errors.filter((error) => !/409/.test(error)), []);
+      } finally { deck.model.layout = { apps: [], shortcuts: [] }; w.close(); }
+    });
+
+    await test('T10.3 dragging the tabs of the preview changes their order, and a chosen tab can be hidden', async () => {
+      reset();
+      const w = await open();
+      try {
+        await painel(w);
+        await dragOn(w, '[data-preview-tab="power"]', '[data-preview-tab="apps"]');
+        const bar = async (expected) => {
+          await w.page.waitFor(`[...document.querySelectorAll('#tabs .tab')].map((t) => t.dataset.section).join() === '${expected.join()}' && [...document.querySelectorAll('[data-preview-tab]')].map((t) => t.dataset.previewTab).join() === '${expected.join()}'`, `the tabs ${expected}`, 4000);
+          assert.deepStrictEqual(deck.model.sections, expected);
+        };
+        await bar(['power', 'apps', 'windows', 'sound', 'pc']);
+        await w.click('[data-preview-tab="sound"]');
+        await w.click('#mg-tab-toggle');
+        await bar(['power', 'apps', 'windows', 'pc']);
+        await w.click('#mg-tab-toggle');
+        await bar(['power', 'apps', 'windows', 'pc', 'sound']);
+        await w.click('[data-preview-tab="apps"]');
+        assert.strictEqual(await w.page.eval(`Boolean(document.getElementById('mg-tab-toggle'))`), false, 'Apps cannot be hidden');
+        assert.deepStrictEqual(w.page.errors, []);
+      } finally { w.close(); }
+    });
+
+    await test('T10.4 a click on a key shows its properties, and no click in the preview runs anything on the PC', async () => {
+      reset();
+      deck.model.macros = [{ id: 'jogo', label: 'Modo jogo', page: 'apps', steps: 2 }];
+      const w = await open();
+      try {
+        await painel(w);
+        await w.click('.mg-key[data-preview-key="a:app3"]');
+        assert.strictEqual(await w.value('#mg-name'), 'Chat');
+        await w.typeInto('#mg-name', 'Conversa');
+        // another key with something unsaved: asks first
+        await w.click('.mg-key[data-preview-key="a:app1"]');
+        assert.match(await w.sheet(), /Descartar alterações\?/);
+        await w.click('.mg-cancel');
+        await w.noSheet();
+        assert.strictEqual(await w.value('#mg-name'), 'Conversa');
+        await w.click('#mg-save');
+        await w.toast('Salvo');
+        await w.page.waitFor(`document.querySelector('.mg-key[data-preview-key="a:app3"]').getAttribute('aria-label') === 'Conversa'`, 'the new name in the preview');
+        for (const key of await previewKeys(w)) {
+          await w.click(`.mg-key[data-preview-key="${key}"]`);
+          await sleep(60);
+        }
+        // a real press with the mouse too
+        const at = await w.page.center('.mg-key[data-preview-key="m:jogo"]');
+        await w.page.mouse('mousePressed', at.x, at.y);
+        await w.page.mouse('mouseReleased', at.x, at.y);
+        await w.page.waitFor(`document.getElementById('mg-edit-macro')`, 'the macro');
+        assert.match(await w.page.eval(`document.querySelector('.mg-preview .ed-form').textContent`), /Modo jogo/);
+        await w.click('.mg-key[data-preview-key="c:camera"]');
+        assert.match(await w.page.eval(`document.querySelector('.mg-preview .ed-form').textContent`), /Câmera/);
+        const ran = deck.model.calls.filter((call) => call.method === 'POST' && /^\/api\/(launch|macro|shortcut|camera|power|media|windows)/.test(call.path));
+        assert.deepStrictEqual(ran, []);
+        assert.strictEqual(posts(deck, '/api/layout').length, 0, 'a click is not a drag');
+        await w.click('.mg-key[data-preview-key="m:jogo"]');
+        await w.click('#mg-edit-macro');
+        await w.page.waitFor(`document.querySelector('.ed-form input.ed-input')?.value === 'Modo jogo'`, 'the button editor on the macro', 6000);
+      } finally { deck.model.macros = []; w.close(); }
+    });
+
+    await test('T10.5 a change made on a phone shows in the preview within 2 s', async () => {
+      reset();
+      const w = await open();
+      try {
+        await painel(w);
+        const start = await previewKeys(w);
+        deck.model.layout = { apps: [...start].reverse(), shortcuts: [] };
+        deck.model.sections = ['apps', 'pc'];
+        deck.model.macros = [{ id: 'nova', label: 'Do celular', page: 'apps', steps: 1 }];
+        deck.model.pushPanel('refresh');
+        await w.page.waitFor(`[...document.querySelectorAll('.mg-key')][0].dataset.previewKey === '${start.at(-1)}' && document.querySelector('.mg-key[data-preview-key="m:nova"]') && document.querySelectorAll('[data-preview-tab]').length === 2`, 'the changes of the phone', 2000);
+      } finally { deck.model.layout = { apps: [], shortcuts: [] }; deck.model.macros = []; w.close(); }
+    });
+
+    await test('T10.6 and the validation: from 1280×720 to a full screen nothing is cut, and a panel is built on this one screen', async () => {
+      reset();
+      const w = await open();
+      try {
+        await painel(w);
+        await w.files(['C:\\Jogos\\Corrida.exe']);
+        await w.toast('App adicionado');
+        await w.page.waitFor(`document.getElementById('mg-name').value === 'Corrida' && document.querySelector('.mg-key.selected')?.getAttribute('aria-label') === 'Corrida'`, 'the new key selected');
+        await w.pickPicture('c.png', 'image/png', { width: 64, height: 64 });
+        await w.page.waitFor(`document.querySelector('.mg-picture img')?.src.startsWith('blob:')`, 'the preview of the picture');
+        await w.click('#mg-save');
+        await w.toast('Salvo');
+        await w.page.waitFor(`document.querySelector('.mg-key.selected img')?.naturalWidth === 64`, 'the picture on the key');
+        for (const [width, height] of [[1280, 720], [1366, 768], [1920, 1080], [2560, 1440], [720, 480]]) {
+          await w.page.setViewport(width, height);
+          for (const orientation of ['landscape', 'portrait']) {
+            await w.click(`.mg-preview [data-orientation="${orientation}"]`);
+            await sleep(350);
+            const box = await w.page.eval(`(() => {
+              const r = (s) => document.querySelector(s).getBoundingClientRect();
+              const phone = r('.mg-phone'); const room = r('.mg-room'); const form = r('.mg-preview .ed-form');
+              return { fits: phone.left >= room.left - 1 && phone.right <= room.right + 1 && phone.height <= room.height + 1, form: form.right <= innerWidth + 1 && form.left >= -1, scroll: [document.body, document.querySelector('.mg-preview'), document.querySelector('.mg-preview').parentElement].some((e) => e.scrollWidth > e.clientWidth + 1), width: phone.width };
+            })()`);
+            const message = `${width}x${height} ${orientation}: ${JSON.stringify(box)}`;
+            assert.ok(box.fits && box.form && !box.scroll, message);
+            assert.ok(box.width > 120, message);
+          }
+        }
+        assert.deepStrictEqual(w.page.errors, []);
       } finally { w.close(); }
     });
 
