@@ -10,6 +10,7 @@ Transforma um celular em um painel de controle do seu PC com Windows: abrir prog
 | | |
 |---|---|
 | **Agente no PC** | um único `ssd.exe` em Rust (~5 MB, uns 40–70 MB de memória), com a interface dentro; sem Node, sem serviços de terceiros |
+| **Gerenciador no PC** | `ssd-manager.exe`, uma janela do Windows para escolher o que aparece no celular: programas, nomes, imagens, abas e ordem |
 | **Painel** | React + TypeScript (PWA), servido pelo próprio agente; funciona no app Android, no Safari do iPhone e em qualquer navegador |
 | **App Android** | casca fina em Kotlin (WebView) que guarda o endereço, mantém a tela ligada e vibra ao toque |
 | **Rede** | USB (`adb reverse`) ou Wi-Fi da casa por HTTPS com certificado próprio fixado pelo app; nada passa pela internet |
@@ -34,6 +35,8 @@ Transforma um celular em um painel de controle do seu PC com Windows: abrir prog
 </tr>
 </table>
 
+No PC, o **gerenciador** mostra o celular numa prévia: arraste para mudar a ordem, acrescente um programa (`.exe` ou `.lnk`), troque o nome e a imagem e esconda as abas que não usa ([guia](docs/guia-de-uso.md)).
+
 Também: notificações do Windows no painel (mesmo com "Não incomodar"), um relógio na lateral do app, uma tela de reconexão que tenta de novo sozinha, **Bloquear tela** do celular quando o PC some, e atualização automática opcional do agente.
 
 ## Como funciona
@@ -41,7 +44,7 @@ Também: notificações do Windows no painel (mesmo com "Não incomodar"), um re
 ```
 ┌──────────────────┐   HTTP (USB, adb reverse)  ou  HTTPS (Wi-Fi)   ┌───────────────────────────┐
 │ Celular          │ ─────────────────────────────────────────────▶ │ ssd.exe (Rust, no PC)     │
-│  app Android /   │ ◀── interface, ícones, dados, eventos (SSE) ── │  • API (61 operações)     │
+│  app Android /   │ ◀── interface, ícones, dados, eventos (SSE) ── │  • API (71 operações)     │
 │  Safari (iPhone) │                                                │  • APIs diretas do Windows│
 └──────────────────┘                                                └───────────────────────────┘
 ```
@@ -50,7 +53,7 @@ O agente fala com o Windows por APIs nativas (Core Audio, SMTC, DWM, PDH, WMI…
 
 ## Início rápido
 
-1. **Instale o agente no PC.** Baixe o MSI da [última versão](https://github.com/LucasFelip/self-stream-deck/releases/latest) (sem assinatura; o [build do último commit](https://github.com/LucasFelip/self-stream-deck/releases/tag/latest-build) também fica disponível) ou gere o instalador (veja [instalação](docs/instalacao.md)) e dê dois cliques em `SelfStreamDeck-<versão>.msi`. Ele pede administrador uma vez, instala em `Program Files`, cria o atalho e inicia o agente (sem janela; um ícone aparece perto do relógio).
+1. **Instale o agente no PC.** Baixe o MSI da [última versão](https://github.com/LucasFelip/self-stream-deck/releases/latest) (sem assinatura; o [build do último commit](https://github.com/LucasFelip/self-stream-deck/releases/tag/latest-build) também fica disponível) ou gere o instalador (veja [instalação](docs/instalacao.md)) e dê dois cliques em `SelfStreamDeck-<versão>.msi`. Ele pede administrador uma vez, instala em `Program Files`, cria os atalhos e inicia o agente (sem janela; um ícone aparece perto do relógio). O atalho **Self Stream Deck** do menu Iniciar (ou um duplo clique no ícone) abre o gerenciador.
 2. **Pegue o código de pareamento.** Clique com o botão direito no ícone da bandeja → *Mostrar código de pareamento*.
 3. **Instale o app no celular.** Android: o APK da [última versão](https://github.com/LucasFelip/self-stream-deck/releases/latest) (ou o do [build do último commit](https://github.com/LucasFelip/self-stream-deck/releases/tag/latest-build), de depuração) ou compile o seu (veja [desenvolvimento](docs/desenvolvimento.md#app-android)). iPhone: nada a instalar, abra o link no Safari ([passo a passo](docs/rede-e-seguranca.md#iphone-safari-e-tela-de-início)).
 4. **Conecte.** Por USB: `adb reverse tcp:7878 tcp:7878` e abra o app. Pelo Wi-Fi: ligue `"lan": true` no `config.json` e cole o link `https://IP:7879/?token=…&fp=…` na tela "Conectar ao PC".
@@ -61,7 +64,7 @@ Algo não conectou? Veja a [solução de problemas](docs/solucao-de-problemas.md
 
 | Parte | Precisa de |
 |---|---|
-| Uso | Windows 10 ou 11 (64 bits), um celular Android 7+ (ou um iPhone com iOS 16.4+), PC e celular na mesma rede ou ligados por USB com depuração ativa |
+| Uso | Windows 10 ou 11 (64 bits; o gerenciador usa o WebView2 Runtime, que o Windows 11 já traz), um celular Android 7+ (ou um iPhone com iOS 16.4+), PC e celular na mesma rede ou ligados por USB com depuração ativa |
 | Desenvolvimento | Rust (estável), Node 20+, e para o app JDK 17 + Android SDK (o repositório usa os seus em `.tools/`). Veja [desenvolvimento](docs/desenvolvimento.md) |
 
 ## Documentação
@@ -84,7 +87,7 @@ Algo não conectou? Veja a [solução de problemas](docs/solucao-de-problemas.md
 ## Estrutura do repositório
 
 ```
-agent/        o agente do PC (Cargo workspace: core, api, platform-windows, agent) e os scripts de instalação
+agent/        o agente do PC (Cargo workspace: core, api, platform-windows, agent, manager) e os scripts de instalação
 web/          o painel (React + TypeScript + Vite) e seus testes de navegador
 android/      o app Android (Kotlin)
 contracts/    openapi.yaml e o PC de mentira usado nos testes
@@ -104,7 +107,8 @@ Mais em [CONTRIBUTING.md](CONTRIBUTING.md) e [docs/desenvolvimento.md](docs/dese
 
 - O agente escuta só em `127.0.0.1` por padrão; o Wi-Fi é opcional, em outra porta, com **HTTPS e certificado fixado pela impressão digital** e uma regra de firewall só para a sub-rede local.
 - Todo pedido exige o **token de pareamento**; `Host` e `Origin` são conferidos; dez falhas bloqueiam o endereço por um minuto.
-- O celular só dispara o que o agente lista (apps da barra de tarefas, atalhos do `config.json`, dispositivos que existem): nunca caminhos, comandos ou teclas arbitrárias.
+- O celular só dispara o que o agente lista (apps da barra de tarefas e os acrescentados no gerenciador, atalhos do `config.json`, dispositivos que existem): nunca caminhos, comandos ou teclas arbitrárias.
+- Acrescentar um programa só é possível no próprio PC, pelo gerenciador, com uma chave que o celular não tem; o programa abre sem administrador.
 - Atualizações só são instaladas se vierem por HTTPS, com o SHA-256 do manifesto e **assinadas pelo mesmo certificado do agente**.
 
 Detalhes e limites em [docs/rede-e-seguranca.md](docs/rede-e-seguranca.md).

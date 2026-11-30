@@ -79,7 +79,7 @@ que segue sem salvar.
 
 ## Apps do PC (no gerenciador)
 
-O **gerenciador** (`ssd-manager.exe`, ainda fora do instalador: veja [desenvolvimento](desenvolvimento.md#o-gerenciador-a-janela-do-pc)) abre o painel numa janela do PC. Clique em *Gerenciador conectado*, no canto do painel (ou **⚙ → Apps do PC**):
+O **gerenciador** abre o painel numa janela do PC: pelo menu Iniciar (**Self Stream Deck**), com duplo clique no ícone perto do relógio ou pelo item *Abrir gerenciador* dele. Clique em *Gerenciador conectado*, no canto do painel (ou **⚙ → Apps do PC**):
 
 - **Adicionar app** abre a escolha de arquivos do Windows para um programa (`.exe`) ou atalho (`.lnk`); também dá para **arrastar** os arquivos do Explorer para a janela. Arquivos da rede não são aceitos.
 - Em cada app dá para mudar o **nome** e a **imagem** (PNG, JPG, WebP ou ICO) e voltar aos originais. Nos que você adicionou, também os **argumentos** e a **pasta inicial**.

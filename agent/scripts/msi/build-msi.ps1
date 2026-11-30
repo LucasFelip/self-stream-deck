@@ -18,7 +18,11 @@ if (-not $SkipBuild) {
     Push-Location (Join-Path $root 'agent'); try { cargo build --release --target-dir target-pkg; if ($LASTEXITCODE) { throw 'cargo build failed' } } finally { Pop-Location }
 }
 $exe = Join-Path $root 'agent\target-pkg\release\ssd.exe'
-if ($Sign) { & (Join-Path $root 'agent\scripts\sign.ps1') -File $exe }
+$manager = Join-Path $root 'agent\target-pkg\release\ssd-manager.exe'
+if (-not (Test-Path $manager)) { throw "ssd-manager.exe not found at $manager" }
+$loader = & (Join-Path $root 'agent\scripts\webview2-loader.ps1') -Exe $manager -TargetDir (Join-Path $root 'agent\target-pkg')
+if ($Sign) { foreach ($file in $exe, $manager) { & (Join-Path $root 'agent\scripts\sign.ps1') -File $file } }
+$extra = @(); if ($loader) { $extra = @("-dLoader=$loader") }
 $version = ((& $exe --version) -replace 'Self Stream Deck ', '').Trim()
 
 $out = Join-Path $root 'dist'
@@ -27,7 +31,7 @@ New-Item -ItemType Directory -Force $work | Out-Null
 $scripts = Join-Path $root 'agent\scripts'
 $source = Join-Path $scripts 'msi\ssd.wxs'
 
-& (Join-Path $Wix 'candle.exe') -nologo -arch x64 -ext WixUtilExtension "-dVersion=$version" "-dExe=$exe" "-dScripts=$scripts" -out "$work\ssd.wixobj" $source
+& (Join-Path $Wix 'candle.exe') -nologo -arch x64 -ext WixUtilExtension "-dVersion=$version" "-dExe=$exe" "-dManager=$manager" @extra "-dScripts=$scripts" -out "$work\ssd.wixobj" $source
 if ($LASTEXITCODE) { throw 'candle failed' }
 $msi = Join-Path $out "SelfStreamDeck-$version.msi"
 & (Join-Path $Wix 'light.exe') -nologo -ext WixUtilExtension -cultures:pt-BR -out $msi "$work\ssd.wixobj"

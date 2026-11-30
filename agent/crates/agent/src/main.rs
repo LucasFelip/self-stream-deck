@@ -358,6 +358,7 @@ async fn run() -> Result<(), String> {
             token: config.token().to_owned(),
             webhook_key: config.webhook_key().to_owned(),
             log: args.data_dir.join("server.log"),
+            data: args.data_dir.clone(),
         });
     }
 

@@ -18,3 +18,4 @@ a substitua (e marque o antigo como "Substituído por NNNN"); não reescreva o h
 | [0011](0011-regras-de-automacao.md) | Regras de automação | Aceito |
 | [0012](0012-agente-e-o-adb.md) | O agente fala com o `adb` | Aceito |
 | [0013](0013-agente-em-linux-spike.md) | Agente em Linux: o que o spike mostrou | Aceito (resultado de um spike) |
+| [0014](0014-gerenciador-no-pc.md) | O gerenciador no PC, com uma chave própria | Aceito |

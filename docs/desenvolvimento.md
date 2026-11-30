@@ -51,7 +51,8 @@ Para o `check.js` rodar sozinho antes de cada `git push`: `git config core.hooks
 ## O gerenciador (a janela do PC)
 
 `ssd-manager.exe` (`agent/crates/manager`) abre numa janela do Windows, com o WebView2, o painel do agente que está rodando no PC. Lê a porta e o código
-de pareamento do `config.json` da pasta de dados e não precisa de administrador. Por enquanto ele **não vai no instalador**.
+de pareamento do `config.json` da pasta de dados e não precisa de administrador. O MSI e o zip o levam (`build-msi.ps1` e `package.ps1` copiam a
+DLL abaixo quando o programa a pede).
 
 ```powershell
 cd agent

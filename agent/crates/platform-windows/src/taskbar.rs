@@ -366,6 +366,23 @@ fn icon_png(source: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// Starts a program the way a click on its icon would, without the administrator rights of this agent: a shortcut of ours (which can
+/// carry arguments) handed to Explorer.
+pub fn open_as_user(shortcut: &Path, program: &Path, arguments: &str) -> PortResult<()> {
+    let folder = program
+        .parent()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let _ = std::fs::remove_file(shortcut);
+    write_shortcut(
+        shortcut,
+        Some(&program.to_string_lossy()),
+        arguments,
+        &folder,
+    )?;
+    WindowsTaskbar.launch(&shortcut.to_string_lossy())
+}
+
 #[derive(Default)]
 pub struct WindowsTaskbar;
 
@@ -514,6 +531,50 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&icons);
+    }
+
+    #[test]
+    fn the_shortcut_made_to_open_a_program_as_the_person_carries_its_arguments() {
+        let dir = std::env::temp_dir().join(format!("ssd open {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
+            .join(r"System32\wscript.exe");
+        // SAFETY: takes nothing and only returns a handle.
+        let desktop =
+            !unsafe { windows::Win32::UI::WindowsAndMessaging::GetShellWindow() }.is_invalid();
+        if !program.is_file() || !desktop {
+            eprintln!("skipped: no wscript.exe or no desktop shell here");
+            return;
+        }
+        let script = dir.join("mark.vbs");
+        std::fs::write(
+            &script,
+            "CreateObject(\"Scripting.FileSystemObject\").CreateTextFile(WScript.Arguments(0), True).Write \"ok\"\r\n",
+        )
+        .unwrap();
+        let marker = dir.join("marker with spaces.txt");
+        let shortcut = dir.join("open.lnk");
+        let arguments = format!(
+            "//B //Nologo \"{}\" \"{}\"",
+            script.display(),
+            marker.display()
+        );
+        open_as_user(&shortcut, &program, &arguments).expect("Explorer starts");
+        let made = read_shortcut(&shortcut).expect("a shortcut");
+        assert!(
+            made.target.eq_ignore_ascii_case(&program.to_string_lossy()),
+            "{}",
+            made.target
+        );
+        assert_eq!(made.args, arguments);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !marker.is_file() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(std::fs::read_to_string(&marker).unwrap_or_default(), "ok");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

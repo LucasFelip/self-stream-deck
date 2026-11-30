@@ -10,8 +10,9 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
 
 ### Novo
 
-- **Gerenciador no PC** (em construção, ainda fora do instalador): `ssd-manager.exe` abre o painel numa janela do Windows, com o editor de botões, sem
-  digitar endereço nem código. Se o programa do PC estiver parado, a janela explica e carrega sozinha quando ele voltar. Ela tem uma permissão própria,
+- **Gerenciador no PC:** `ssd-manager.exe` abre o painel numa janela do Windows, sem digitar endereço nem código. O instalador passa a levá-lo: o
+  atalho do menu Iniciar e o duplo clique no ícone perto do relógio o abrem (sem administrador); outro atalho inicia o programa do PC, e *Abrir painel*
+  continua no menu do ícone. Se o programa do PC estiver parado, a janela explica e carrega sozinha quando ele voltar. Ela tem uma permissão própria,
   renovada a cada início do programa, que o celular não tem, e mostra se está conectada.
 - **Tela *Apps do PC*** no gerenciador: acrescente um programa ou atalho (`.exe` ou `.lnk`) pelo botão *Adicionar app* ou arrastando para a janela,
   mude o nome, a imagem (PNG, JPG, WebP ou ICO), os argumentos e a pasta, oculte ou remova. O celular mostra a troca na hora e nunca recebe o
