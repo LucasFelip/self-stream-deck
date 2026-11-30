@@ -2,7 +2,7 @@
 //! waits for a second copy of the manager asking this one to come to the front.
 use std::borrow::Cow;
 use std::path::Path;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use std::time::Duration;
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::windows::WindowExtWindows;
 use tao::window::WindowBuilder;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
@@ -24,9 +25,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, MessageBoxW, ASFW_ANY, MB_ICONWARNING, MB_OK,
 };
 use wry::http::{header::CONTENT_TYPE, Response};
-use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{
+    DragDropEvent, NewWindowResponse, PageLoadEvent, WebContext, WebViewBuilder,
+    WebViewBuilderExtWindows,
+};
 
 use crate::agent::{self, Waiting, OWN_PAGE};
+use crate::chooser;
 use crate::options::Options;
 
 const TITLE: &str = "Self Stream Deck — Gerenciador";
@@ -61,6 +66,10 @@ enum Notice {
     },
     /// a page finished loading: it has to be given the key again
     Loaded,
+    /// the panel asked for the Windows file chooser
+    ChooseFiles,
+    /// files chosen there, or dragged into the window
+    Files(Vec<String>),
     ComeForward,
 }
 
@@ -234,9 +243,36 @@ pub fn run(options: Options) -> i32 {
         .with_url(OWN_PAGE)
         .with_navigation_handler(move |url| allowed(&url))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-        .with_ipc_handler(move |message| {
-            if message.body() == "retry" {
-                let _ = retry.send(());
+        .with_ipc_handler({
+            let (proxy, port) = (events.create_proxy(), port.clone());
+            move |message| match message.body().as_str() {
+                "retry" => {
+                    let _ = retry.send(());
+                }
+                // only the agent's own panel asks for files
+                "pick-programs"
+                    if agent::is_panel(
+                        &message.uri().to_string(),
+                        port.load(Ordering::Relaxed),
+                    ) =>
+                {
+                    let _ = proxy.send_event(Notice::ChooseFiles);
+                }
+                _ => {}
+            }
+        })
+        .with_drag_drop_handler({
+            let proxy = events.create_proxy();
+            move |event| {
+                if let DragDropEvent::Drop { paths, .. } = event {
+                    let paths = paths
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect();
+                    let _ = proxy.send_event(Notice::Files(paths));
+                }
+                // never the browser's own way, which would open the file in place of the panel
+                true
             }
         })
         .with_on_page_load_handler({
@@ -267,6 +303,7 @@ pub fn run(options: Options) -> i32 {
         }
     };
 
+    let shown_port = port.clone();
     {
         let (proxy, data_dir) = (events.create_proxy(), options.data_dir.clone());
         std::thread::spawn(move || watch(&data_dir, &port, &proxy, &retried));
@@ -287,6 +324,11 @@ pub fn run(options: Options) -> i32 {
     }
 
     let mut loaded: Option<String> = None;
+    let (choosing, owner, files) = (
+        Arc::new(AtomicBool::new(false)),
+        window.hwnd(),
+        events.create_proxy(),
+    );
     // the port and the key of the agent on screen
     let mut permission: Option<(u16, String)> = None;
     let hand_over = |webview: &wry::WebView, permission: &Option<(u16, String)>| {
@@ -315,6 +357,32 @@ pub fn run(options: Options) -> i32 {
                 }
             }
             Event::UserEvent(Notice::Loaded) => hand_over(&webview, &permission),
+            Event::UserEvent(Notice::ChooseFiles) => {
+                // one chooser at a time
+                if !choosing.swap(true, Ordering::Relaxed) {
+                    let (choosing, files) = (choosing.clone(), files.clone());
+                    std::thread::spawn(move || {
+                        match chooser::choose_programs(owner) {
+                            Ok(paths) => {
+                                let _ = files.send_event(Notice::Files(paths));
+                            }
+                            Err(problem) => tell(&format!(
+                                "Não foi possível abrir a escolha de arquivos: {}",
+                                problem.message()
+                            )),
+                        }
+                        choosing.store(false, Ordering::Relaxed);
+                    });
+                }
+            }
+            Event::UserEvent(Notice::Files(paths)) => {
+                let url = webview.url().unwrap_or_default();
+                if let Some(script) =
+                    agent::files_script(&url, shown_port.load(Ordering::Relaxed), &paths)
+                {
+                    let _ = webview.evaluate_script(&script);
+                }
+            }
             Event::UserEvent(Notice::Waiting(waiting)) => {
                 // once the panel is up it stays: it has its own notice for a PC that stops answering, and what was typed is kept
                 if loaded.is_none() {

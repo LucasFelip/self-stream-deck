@@ -651,6 +651,25 @@ button.chip:active { background: var(--border); }
 .ed-delete { color: var(--err) !important; }
 .ed-delete[data-armed="true"] { background: var(--err) !important; color: #1a0505 !important; }
 
+/* --- the manager's screens (the window of the PC) ------------------------------------------------ */
+
+.mg-hint { font-size: 0.66rem; text-align: center; }
+.mg-row { width: 100%; color: var(--text); font-family: inherit; text-align: left; cursor: pointer; }
+.mg-row.missing small { color: var(--warn); }
+.mg-form { display: flex; flex: 1; flex-direction: column; gap: 12px; }
+.mg-picture-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.mg-picture { display: grid; flex: none; place-items: center; width: 96px; height: 96px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); }
+.mg-picture img { width: 80px; height: 80px; object-fit: contain; }
+.mg-picture b { color: var(--muted); font-size: 2rem; }
+.mg-picture-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.mg-picture-actions .chip { cursor: pointer; }
+.mg-readonly { color: var(--muted); }
+.mg-link { align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--accent); font-family: inherit; font-size: 0.72rem; text-align: left; text-decoration: underline; cursor: pointer; }
+.mg-problem { margin: 0; padding: 8px 10px; border: 1px solid rgba(224, 162, 67, 0.3); border-radius: 10px; background: rgba(224, 162, 67, 0.1); font-size: 0.78rem; line-height: 1.45; }
+.mg-list { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.8rem; line-height: 1.6; overflow-wrap: anywhere; }
+.mg-apps .ed-actions button { cursor: pointer; }
+.mg-apps .ed-actions button:disabled, .mg-apps .ed-add:disabled { opacity: 0.45; cursor: default; }
+
 /* --- portrait / narrow, for the sheets declared after the first block (same specificity: this one has to come later) ---- */
 
 @media (orientation: portrait) {

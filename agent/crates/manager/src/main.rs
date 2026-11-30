@@ -12,6 +12,8 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod agent;
+#[cfg(windows)]
+mod chooser;
 mod options;
 #[cfg(windows)]
 mod window;

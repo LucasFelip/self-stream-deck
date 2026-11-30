@@ -16,6 +16,9 @@ import { AppsPage } from './features/deck/DeckPages';
 import { PcPage } from './features/pc/PcPage';
 import { PowerPage } from './features/power/PowerPage';
 import { SoundPage } from './features/sound/SoundPage';
+import { ManagerOverlay } from './features/manager/ManagerOverlay';
+import { managerKey } from './features/manager/managerKey';
+import { managerStore } from './features/manager/managerStore';
 import { PanelEvents } from './features/webhooks/PanelEvents';
 import { WindowsPage } from './features/windows/WindowsPage';
 import { android } from './lib/android';
@@ -50,6 +53,8 @@ function Shell() {
   const toast = useToast();
   const connection = useConnection();
   const state = useDeckState();
+  // only the window of the PC is ever handed a key
+  const manager = useSyncExternalStore(managerKey.subscribe, managerKey.get) !== null;
   useWakeLock();
   useAppsRevWatch();
   useNotifications();
@@ -57,6 +62,7 @@ function Shell() {
 
   // the menu entries the features add (the order of the old interface: edit, camera, pairing code on iPhone, dimmer)
   const items: MenuItem[] = [
+    ...(manager ? [{ label: 'Apps do PC', onClick: () => managerStore.open() }] : []),
     { label: 'Editar botões', onClick: () => editStore.enter() },
     { label: 'Câmera do celular', onClick: () => setCameraOpen(true) },
     ...(isIOS() && !android() ? [{ label: 'Código de pareamento', onClick: () => void copyPairingCode(toast) }] : []),
@@ -90,6 +96,7 @@ function Shell() {
       <IdleDimmer open={idleOpen} onClose={() => setIdleOpen(false)} blocked={Boolean(state.data?.scheduled) || transmitting} />
       <Arranger />
       <EditorOverlay />
+      <ManagerOverlay />
       <CameraOverlay open={cameraOpen} onClose={() => setCameraOpen(false)} />
     </Pager>
   );

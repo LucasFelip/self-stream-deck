@@ -37,7 +37,7 @@ Fora do escopo: páginas extras, pastas, cores escolhidas à mão, aparência de
 | R3 | Defeito que a própria task causou, e que a pessoa perceberia, é corrigido antes do commit. |
 | R4 | Critério impossível, ambíguo, errado ou que não passe é levado a você. Só você muda um critério. |
 | R5 | Quando houver algo visível, você recebe o que conferir na tela; o trabalho continua e o que você apontar vira correção. |
-| R6 | Item **H** depende de você: o fluxo para ali até a sua resposta (só a T08 e a T11 têm itens assim). |
+| R6 | Item **H** depende de você. Na T08, a seu pedido de terminar o projeto (29/11), o que falta fica anotado e o fluxo segue; os da T11 param o fluxo. |
 
 ### Como cada critério é verificado
 
@@ -338,7 +338,7 @@ task concluída antes dela (o da T00 parte da `main`). Push e PR (um por branch,
 | T05 | Concluída (29/11) | `check --full` ok; programa real aberto pelo Explorer no teste do adaptador; no navegador em tamanho de celular o app aparece e some em menos de 0,3 s | — | `feat/gerenciador-t05-apps` |
 | T06 | Concluída (29/11) | `check --full` ok na 2ª vez (na 1ª falhou um teste de navegador da T02, que tocava antes de a tecla existir; a espera foi corrigida); troca vista no celular em menos de 0,5 s | — | `feat/gerenciador-t06-nome-imagem` |
 | T07 | Concluída (29/11) | `check --full` ok; no agente de mentira a mudança de abas aparece no celular em menos de 0,5 s | — | `feat/gerenciador-t07-abas` |
-| T08 | Pendente | | T08.1, T08.2 | |
+| T08 | Feita (29/11), falta T08.2 | `check --full` ok; tela conferida no navegador; seletor do Windows conferido na janela real | T08.1 confirmado por você (dois programas escolhidos; escolher um atalho não foi conferido); **T08.2 pendente** | `feat/gerenciador-t08-tela-apps` |
 | T09 | Pendente | | — | |
 | T10 | Pendente | | — | |
 | T11 | Pendente | | T11.2–T11.4, T11.6, T11.7 | |

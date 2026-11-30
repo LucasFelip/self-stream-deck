@@ -62,12 +62,23 @@ pub fn read_key(dir: &Path) -> Option<String> {
 /// What hands the key to the panel on screen, or nothing: only the agent's own address gets it. The panel listens for the event
 /// (`web/src/features/manager`); sending it again changes nothing.
 pub fn key_script(url: &str, port: u16, key: &str) -> Option<String> {
+    is_panel(url, port).then(|| {
+        format!("window.__ssdManagerKey='{key}';window.dispatchEvent(new Event('ssd-manager-key'))")
+    })
+}
+
+/// Whether the page at this address is the agent's panel: the only one that may ask the window for things, or be told them.
+pub fn is_panel(url: &str, port: u16) -> bool {
     url.starts_with(&format!("http://127.0.0.1:{port}/"))
-        .then(|| {
-            format!(
-                "window.__ssdManagerKey='{key}';window.dispatchEvent(new Event('ssd-manager-key'))"
-            )
-        })
+}
+
+/// What tells the panel on screen which files were chosen or dragged in, or nothing (`web/src/features/manager/bridge.ts` listens). The
+/// paths travel as a JSON list, which is also a valid script value whatever characters a file name has.
+pub fn files_script(url: &str, port: u16, paths: &[String]) -> Option<String> {
+    (is_panel(url, port) && !paths.is_empty()).then(|| {
+        let list = Value::from(paths.to_vec());
+        format!("window.dispatchEvent(new CustomEvent('ssd-manager-files',{{detail:{list}}}))")
+    })
 }
 
 /// Everything outside letters, digits and `-._~` as `%XX`.
@@ -192,6 +203,24 @@ mod tests {
             "https://example.com/",
         ] {
             assert_eq!(key_script(other, 7890, &good), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn chosen_files_are_told_to_the_panel_alone_as_plain_data() {
+        let paths = vec![
+            r"C:\Program Files\App\app.exe".to_owned(),
+            "C:\\x\\'); alert(1); ('\"\u{2028}.lnk".to_owned(),
+        ];
+        let script = files_script("http://127.0.0.1:7890/", 7890, &paths).unwrap();
+        let list = script
+            .strip_prefix("window.dispatchEvent(new CustomEvent('ssd-manager-files',{detail:")
+            .and_then(|rest| rest.strip_suffix("}))"))
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Vec<String>>(list).unwrap(), paths);
+        assert_eq!(files_script("http://127.0.0.1:7890/", 7890, &[]), None);
+        for other in [OWN_PAGE, "https://example.com/", "http://127.0.0.1:7891/"] {
+            assert_eq!(files_script(other, 7890, &paths), None, "{other}");
         }
     }
 

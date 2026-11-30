@@ -77,6 +77,16 @@ que segue sem salvar.
 
 **Segurança:** o agente só aceita passos de uma lista fixa e confere tudo ao salvar (apps por identificador da barra de tarefas, dispositivos pela lista atual, teclas pelos nomes conhecidos). Não existe passo de linha de comando, caminho de arquivo, texto digitado ou energia, e uma tecla que escreve (letra, número, Enter, Espaço) só é aceita junto de Ctrl, Alt ou Win. Mesmo assim, quem tem o token passa a poder montar atalhos de teclado pelo celular; para impedir, ponha `"editor": false` no `config.json`.
 
+## Apps do PC (no gerenciador)
+
+O **gerenciador** (`ssd-manager.exe`, ainda fora do instalador: veja [desenvolvimento](desenvolvimento.md#o-gerenciador-a-janela-do-pc)) abre o painel numa janela do PC. Clique em *Gerenciador conectado*, no canto do painel (ou **⚙ → Apps do PC**):
+
+- **Adicionar app** abre a escolha de arquivos do Windows para um programa (`.exe`) ou atalho (`.lnk`); também dá para **arrastar** os arquivos do Explorer para a janela. Arquivos da rede não são aceitos.
+- Em cada app dá para mudar o **nome** e a **imagem** (PNG, JPG, WebP ou ICO) e voltar aos originais. Nos que você adicionou, também os **argumentos** e a **pasta inicial**.
+- **Ocultar** tira o botão do celular; **Remover** apaga um app que você adicionou (o programa continua no PC). Um app usado numa macro precisa sair dela antes.
+
+Tudo aparece nos celulares na hora. Aberto como administrador, o gerenciador não aceita arrastar arquivos (é uma regra do Windows) e avisa.
+
 ## Notificações
 
 O painel pode mostrar as notificações do Windows de alguns aplicativos, mesmo com "Não incomodar" ou um jogo em tela cheia. Configure em `"notifications"` ([configuração](configuracao.md#notificações)).

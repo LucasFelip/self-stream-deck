@@ -113,7 +113,7 @@ body {
 .nav-end .icon-btn { width: var(--touch); height: var(--touch); }
 
 /* only in the manager window of the PC: whether it has permission */
-.manager-status { display: flex; flex-direction: column; align-items: center; gap: 1px; color: var(--muted); font-size: 0.55rem; font-weight: 600; line-height: 1.2; }
+.manager-status { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 0; border: 0; background: transparent; color: var(--muted); font-family: inherit; font-size: 0.55rem; font-weight: 600; line-height: 1.2; cursor: pointer; }
 .manager-status i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 .manager-status.refused i { background: var(--warn); }
 .manager-status small { font: inherit; font-weight: 400; }

@@ -13,10 +13,9 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
 - **Gerenciador no PC** (em construção, ainda fora do instalador): `ssd-manager.exe` abre o painel numa janela do Windows, com o editor de botões, sem
   digitar endereço nem código. Se o programa do PC estiver parado, a janela explica e carrega sozinha quando ele voltar. Ela tem uma permissão própria,
   renovada a cada início do programa, que o celular não tem, e mostra se está conectada.
-- **Programas fora da barra de tarefas:** o gerenciador pode acrescentar um `.exe` ou `.lnk` deste PC ao painel, mudar e remover (a tela para isso
-  ainda está por vir). O celular mostra o botão com nome e ícone e nunca recebe o caminho do arquivo.
-- **Nome e imagem dos apps:** o gerenciador pode dar a qualquer app um nome e uma imagem (PNG) à sua escolha e voltar ao original; o painel mostra
-  a troca na hora, em todo lugar onde o app aparece.
+- **Tela *Apps do PC*** no gerenciador: acrescente um programa ou atalho (`.exe` ou `.lnk`) pelo botão *Adicionar app* ou arrastando para a janela,
+  mude o nome, a imagem (PNG, JPG, WebP ou ICO), os argumentos e a pasta, oculte ou remova. O celular mostra a troca na hora e nunca recebe o
+  caminho do arquivo.
 - **Abas do painel:** o gerenciador pode esconder as abas que você não usa e mudar a ordem delas (a tela para isso ainda está por vir). O painel
   abre na primeira, e uma aba escondida não consulta o PC. *Energia* não pode ser escondida com um desligamento agendado.
 

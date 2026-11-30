@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import { call, client } from '../../api/client';
 import { managerKey } from './managerKey';
+import { managerStore } from './managerStore';
 
 const CHECK_MS = 5000;
 
@@ -16,12 +17,12 @@ export function ManagerBadge() {
   });
   if (key === null || check.isPending) return null;
   const allowed = !check.isError;
-  const label = allowed ? 'Gerenciador conectado com permissão' : 'Gerenciador sem permissão: o programa do PC não aceitou a chave';
+  const label = allowed ? 'Gerenciador conectado com permissão. Abrir os apps do PC' : 'Gerenciador sem permissão: o programa do PC não aceitou a chave';
   return (
-    <div id="manager-status" className={`manager-status${allowed ? '' : ' refused'}`} role="status" aria-label={label} title={label}>
+    <button type="button" id="manager-status" className={`manager-status${allowed ? '' : ' refused'}`} aria-label={label} title={label} onClick={() => managerStore.open()}>
       <i aria-hidden="true" />
       <span>Gerenciador</span>
       <small>{allowed ? 'conectado' : 'sem acesso'}</small>
-    </div>
+    </button>
   );
 }
