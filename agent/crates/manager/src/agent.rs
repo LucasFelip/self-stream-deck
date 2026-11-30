@@ -288,7 +288,9 @@ mod tests {
                     assert!(read > 0, "the request stopped halfway");
                     request.extend_from_slice(&chunk[..read]);
                 }
-                write!(stream, "{answer}\r\nContent-Length: 0\r\n\r\n").unwrap();
+                // in one write too: the ping reads the status and closes, and a later piece would find the connection reset
+                let response = format!("{answer}\r\nContent-Length: 0\r\n\r\n");
+                stream.write_all(response.as_bytes()).unwrap();
                 String::from_utf8_lossy(&request).into_owned()
             });
             let address = Address {
