@@ -105,6 +105,23 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
       await arrivesOn(section, orientation, 'before the case');
     };
 
+    // Whether this browser animates a slide at all. Chrome slides instantly where the system has animations off (a CI runner, for one): there
+    // is no slide for a turn to land in, so the cases that need one say so instead of failing.
+    const slidesAreAnimated = await page.eval(`new Promise((resolve) => {
+      const pager = document.getElementById('pager');
+      const vertical = matchMedia('(orientation: landscape)').matches;
+      const size = vertical ? pager.getBoundingClientRect().height : pager.clientWidth;
+      let between = 0;
+      const onScroll = () => { const at = (vertical ? pager.scrollTop : pager.scrollLeft) / size; if (Math.abs(at - Math.round(at)) > 0.02) between += 1; };
+      pager.addEventListener('scroll', onScroll);
+      pager.scrollTo(vertical ? { top: 4 * size, behavior: 'smooth' } : { left: 4 * size, behavior: 'smooth' });
+      setTimeout(() => { pager.removeEventListener('scroll', onScroll); resolve(between > 0); }, 1500);
+    })`);
+    if (!slidesAreAnimated) console.log('       this browser slides instantly here: the cases that turn the screen during a slide are not checked');
+    await settleOn('apps', 'landscape');
+    /** a case that needs a slide under way: fails when none was caught, unless there are no slides to catch */
+    const caught = (count, what) => assert.ok(count > 0 || !slidesAreAnimated, what);
+
     const pagerBox = () => page.eval(`(() => { const r = document.getElementById('pager').getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; })()`);
 
     /** a finger moves in a straight line, in `steps` moves `ms` apart; `lift` ends the touch */
@@ -216,7 +233,7 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
         }
         console.log(`       ${underWay} of ${SECTIONS.length} turns landed before the slide had arrived`);
         // a stalled machine can let one slide arrive first; all of them would mean the case tests nothing
-        assert.ok(underWay > 0, 'no turn landed during a slide');
+        caught(underWay, 'no turn landed during a slide');
       });
 
       await test(`turning ${orientation} > ${turned} while the pager still glides after a finger swipe keeps the tab that was lit`, async () => {
@@ -239,7 +256,7 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
           }
         }
         console.log(`       ${gliding} of ${turns} turns landed while the pager was still between two pages`);
-        assert.ok(gliding > 0, 'no turn landed during a glide');
+        caught(gliding, 'no turn landed during a glide');
       });
 
       await test(`turning ${orientation} > ${turned} with the finger still down keeps the tab that was lit, also after it lifts`, async () => {
