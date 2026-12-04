@@ -2,16 +2,16 @@
 
 ## O que é instalado
 
-Um único programa, `ssd.exe`, com o painel dentro. Ele roda **sem janela**, inicia com o Windows (tarefa agendada, como administrador) e mostra um ícone perto do relógio. Precisa de administrador para que os atalhos de teclado também alcancem janelas elevadas, para o desligar e reiniciar não pedirem confirmações extras e para criar as regras de firewall do celular.
+O agente, `ssd.exe`, com o painel dentro, e o **gerenciador**, `ssd-manager.exe`, a janela onde você escolhe o que aparece no celular. O agente roda **sem janela**, inicia com o Windows (tarefa agendada, como administrador) e mostra um ícone perto do relógio. Precisa de administrador para que os atalhos de teclado também alcancem janelas elevadas, para o desligar e reiniciar não pedirem confirmações extras e para criar as regras de firewall do celular.
 
 | O quê | Onde |
 |---|---|
-| Programa | `C:\Program Files\Self Stream Deck\` (`ssd.exe`, `launch-hidden.vbs` e os scripts da tarefa) |
+| Programa | `C:\Program Files\Self Stream Deck\` (`ssd.exe`, `ssd-manager.exe`, `WebView2Loader.dll` quando o pacote precisa dela, `launch-hidden.vbs` e os scripts da tarefa) |
 | Dados | `%APPDATA%\SelfStreamDeck\` |
 | Tarefa | "Self Stream Deck" (no logon, oculta, administrador; o lançador reinicia o agente se ele cair) |
-| Atalho | Menu Iniciar → Self Stream Deck |
+| Atalhos | Menu Iniciar → **Self Stream Deck** (o gerenciador) e **Iniciar o agente do Self Stream Deck** (se ele tiver sido fechado) |
 
-Dentro de `%APPDATA%\SelfStreamDeck\`: `config.json` (com o token de pareamento) e `config.json.bak`, `tls\` (os certificados que os celulares fixam), `icons\`, `vcam\` (o filtro da câmera), `server.log` (gira a 2 MB, guardando `server.log.old`).
+Dentro de `%APPDATA%\SelfStreamDeck\`: `config.json` (com o token de pareamento) e `config.json.bak`, `tls\` (os certificados que os celulares fixam), `icons\`, `vcam\` (o filtro da câmera), `server.log` (gira a 2 MB, guardando `server.log.old`). Do gerenciador: `manager.key` (nova a cada início), `custom-apps\` e `custom-icons\` (os atalhos e as imagens que você escolheu) e `manager-webview\` (os arquivos do navegador da janela).
 
 ## Instalar com o MSI
 
@@ -22,7 +22,7 @@ msiexec /i SelfStreamDeck-0.1.7.msi
 (ou dois cliques). O MSI:
 
 1. para o agente anterior, se houver, e remove a tarefa velha;
-2. copia os arquivos para `Program Files` e cria o atalho do Menu Iniciar;
+2. fecha o gerenciador se estiver aberto, copia os arquivos para `Program Files` e cria os atalhos do Menu Iniciar;
 3. registra a tarefa e **inicia o agente** (se o Agendador ignorar o início, um gatilho único 25 s depois o sobe).
 
 Opções (propriedades do MSI):

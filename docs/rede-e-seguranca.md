@@ -70,6 +70,21 @@ O alvo é uma máquina de uma pessoa, na rede da casa: o painel dá controle do 
 | Câmera | o app só libera a câmera do celular para a página do PC pareado |
 | Atualização | só HTTPS (HTTP só para o próprio PC, em testes), SHA-256 do manifesto e assinatura **do mesmo certificado do agente** |
 
+### A chave do gerenciador
+
+A janela do PC (`ssd-manager`) tem permissões que o celular não tem. Para isso o agente grava, a cada início, uma chave nova de 256 bits em
+`manager.key`, na pasta de dados, onde só quem já lê o `config.json` a alcança; a janela a lê e a entrega à própria página. As rotas `/api/manager/*`:
+
+- só existem na porta local (`http://127.0.0.1`): pelas portas HTTPS, de outra máquina ou por outro nome, respondem `404`, mesmo com a chave certa;
+- só abrem com essa chave. O código de pareamento e a chave de webhook não servem, e cada tentativa errada conta para o bloqueio do endereço;
+- deixam uma linha de auditoria no `server.log` a cada ação; a chave não aparece no log nem no `ssd diagnose`.
+
+Um celular no cabo USB também chega por `127.0.0.1`: é a chave, que ele não tem como ler, que o mantém fora.
+
+É por essas rotas que um programa é acrescentado ao painel (um `.exe` ou `.lnk` deste PC, nunca da rede). O caminho do arquivo só aparece nelas: o
+celular recebe um identificador, o nome e o ícone. O agente faz um atalho próprio na pasta de dados e o abre pelo Explorer, como um clique na barra
+de tarefas, **sem** herdar o administrador do agente. Quem pode escrever no `config.json` já pode escolher o que o painel abre.
+
 ### O que o agente nunca faz
 
 Não abre portas na internet, não fala com serviços de terceiros (a única exceção é o download do filtro da câmera virtual, de um commit fixo e conferido por SHA-256, quando você pede para instalá-lo; e o endereço de atualização, se você configurar um), não grava nada da câmera (só o último quadro fica em memória) e não executa comandos que vieram do celular.

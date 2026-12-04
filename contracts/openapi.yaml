@@ -40,6 +40,7 @@ tags:
   - { name: hooks, description: 'Webhooks that put notices, page switches and values into the panel (own key, ADR 0010)' }
   - { name: events, description: Live updates (server-sent events) }
   - { name: system, description: Health, pairing and diagnostics }
+  - { name: manager, description: 'What only the manager window of this PC may do (its own key, local port only)' }
 
 paths:
   /api/ping:
@@ -50,6 +51,210 @@ paths:
       responses:
         '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
+  /api/manager/ping:
+    get:
+      tags: [manager]
+      operationId: managerPing
+      summary: Whether the manager key is the current one
+      description: >-
+        Only on the local port: a request through an HTTPS port, from another machine or to another name than this PC's loopback gets `404`.
+        A missing or wrong key counts as a failed attempt; the pairing code and the webhook key do not open it.
+      security: [{ managerKey: [] }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
+  /api/manager/apps:
+    get:
+      tags: [manager]
+      operationId: managerListApps
+      summary: Every app, hidden ones too, with the file of the added ones
+      security: [{ managerKey: [] }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { type: object, required: [apps], properties: { apps: { type: array, items: { $ref: '#/components/schemas/ManagerApp' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+    post:
+      tags: [manager]
+      operationId: managerAddApp
+      summary: Add a program of this PC to the deck
+      description: >-
+        An `.exe` or `.lnk` of this PC (not on the network). The agent makes its own shortcut in the data folder, which a tap starts through
+        Explorer, without administrator rights. Up to 60 added apps.
+      security: [{ managerKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path: { type: string, minLength: 1, maxLength: 259, description: the complete path of the file }
+                name: { type: string, maxLength: 40, description: left out, the name of the file }
+                args: { type: string, maxLength: 1024 }
+                cwd: { type: string, maxLength: 259, description: 'the start folder; empty or left out, the program''s own' }
+      responses:
+        '200': { description: added, content: { application/json: { schema: { type: object, required: [id], properties: { id: { type: string, pattern: '^x[0-9a-f]{12}$' } } } } } }
+        '400': { description: 'refused, with the reason', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '409': { description: 'already added with these arguments', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
+  /api/manager/apps/{id}:
+    post:
+      tags: [manager]
+      operationId: managerChangeApp
+      summary: Change the name, the arguments or the start folder of an added app
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 40 }
+                args: { type: string, maxLength: 1024 }
+                cwd: { type: string, maxLength: 259 }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '400': { description: 'refused, with the reason', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '409': { description: 'pinned to the taskbar (`taskbar`), or the same as another added app (`duplicate`)', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+    delete:
+      tags: [manager]
+      operationId: managerRemoveApp
+      summary: Remove an added app, with its shortcut, icon, place and hidden mark
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '409': { description: 'pinned to the taskbar (`taskbar`), or used by macros (`in-use`, with their names)', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
+  /api/manager/apps/{id}/name:
+    post:
+      tags: [manager]
+      operationId: managerRenameApp
+      summary: A name of the person's own for any app, pinned or added
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 40 }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '400': { description: 'refused, with the reason', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+    delete:
+      tags: [manager]
+      operationId: managerRestoreAppName
+      summary: Give the app its original name back
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
+  /api/manager/apps/{id}/icon:
+    post:
+      tags: [manager]
+      operationId: managerSetAppIcon
+      summary: A picture of the person's own for any app
+      description: A whole PNG of up to 256x256 pixels and 256 KB, as the body. Anything else is refused and nothing is written.
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema: { type: string, format: binary }
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '400': { description: 'not such a picture (`icon`)', content: { application/json: { schema: { $ref: '#/components/schemas/ManagerRefusal' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+    delete:
+      tags: [manager]
+      operationId: managerRestoreAppIcon
+      summary: Give the app its original picture back
+      security: [{ managerKey: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: ok, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '421': { $ref: '#/components/responses/BadHost' }
+        '429': { $ref: '#/components/responses/LockedOut' }
+
+  /api/manager/sections:
+    post:
+      tags: [manager]
+      operationId: managerSaveSections
+      summary: Choose which tabs the panel shows, and in what order
+      description: Apps is always among them. The panels read the layout again.
+      security: [{ managerKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sections]
+              properties:
+                sections: { $ref: '#/components/schemas/Sections' }
+                revision: { $ref: '#/components/schemas/Revision' }
+      responses:
+        '200': { description: saved, content: { application/json: { schema: { type: object, required: [sections, revision], properties: { sections: { $ref: '#/components/schemas/Sections' }, revision: { $ref: '#/components/schemas/Revision' } } } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CrossOrigin' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'changed after it was read, or Energia cannot be hidden while an action is scheduled (`reason: scheduled`)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { $ref: '#/components/responses/TooLarge' }
         '421': { $ref: '#/components/responses/BadHost' }
         '429': { $ref: '#/components/responses/LockedOut' }
 
@@ -150,6 +355,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/CrossOrigin' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { description: 'the file of an added app is not on the PC anymore', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
   /api/mic:
     post:
@@ -245,6 +451,7 @@ paths:
       tags: [editor]
       operationId: saveShortcuts
       summary: Replace the shortcut list
+      description: A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
       requestBody:
         required: true
         content:
@@ -253,6 +460,7 @@ paths:
               type: object
               required: [items]
               properties:
+                revision: { $ref: '#/components/schemas/Revision' }
                 items:
                   type: array
                   maxItems: 60
@@ -266,10 +474,11 @@ paths:
       responses:
         '200':
           description: the saved list
-          content: { application/json: { schema: { type: object, required: [shortcuts], properties: { shortcuts: { type: array, items: { $ref: '#/components/schemas/EditorShortcut' } } } } } }
+          content: { application/json: { schema: { type: object, required: [shortcuts, revision], properties: { shortcuts: { type: array, items: { $ref: '#/components/schemas/EditorShortcut' } }, revision: { $ref: '#/components/schemas/Revision' } } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
 
   /api/editor/macros:
@@ -277,6 +486,7 @@ paths:
       tags: [editor]
       operationId: saveMacros
       summary: Replace the macro list
+      description: A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
       requestBody:
         required: true
         content:
@@ -285,6 +495,7 @@ paths:
               type: object
               required: [items]
               properties:
+                revision: { $ref: '#/components/schemas/Revision' }
                 items:
                   type: array
                   maxItems: 40
@@ -299,10 +510,11 @@ paths:
       responses:
         '200':
           description: the saved list
-          content: { application/json: { schema: { type: object, required: [macros], properties: { macros: { type: array, items: { $ref: '#/components/schemas/Macro' } } } } } }
+          content: { application/json: { schema: { type: object, required: [macros, revision], properties: { macros: { type: array, items: { $ref: '#/components/schemas/Macro' } }, revision: { $ref: '#/components/schemas/Revision' } } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
 
   /api/editor/apps:
@@ -310,6 +522,7 @@ paths:
       tags: [editor]
       operationId: saveHiddenApps
       summary: Replace the list of taskbar apps hidden from the deck
+      description: A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
       requestBody:
         required: true
         content:
@@ -319,11 +532,13 @@ paths:
               required: [hidden]
               properties:
                 hidden: { type: array, maxItems: 200, items: { type: string } }
+                revision: { $ref: '#/components/schemas/Revision' }
       responses:
-        '200': { description: saved, content: { application/json: { schema: { $ref: '#/components/schemas/Ok' } } } }
+        '200': { description: saved, content: { application/json: { schema: { type: object, required: [ok, revision], properties: { ok: { const: true }, revision: { $ref: '#/components/schemas/Revision' } } } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/layout:
     get:
@@ -337,6 +552,7 @@ paths:
       tags: [editor]
       operationId: saveLayout
       summary: Save the order of one page (duplicates collapse)
+      description: A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
       requestBody:
         required: true
         content:
@@ -345,6 +561,7 @@ paths:
               type: object
               required: [page, order]
               properties:
+                revision: { $ref: '#/components/schemas/Revision' }
                 page: { enum: [apps, shortcuts] }
                 order: { type: array, maxItems: 200, items: { $ref: '#/components/schemas/TileKey' } }
       responses:
@@ -352,6 +569,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/volume:
     get:
@@ -1034,6 +1252,7 @@ components:
   securitySchemes:
     tokenQuery: { type: apiKey, in: query, name: token, description: 'the pairing token (`/?token=...` sets the cookie and drops it from the URL)' }
     tokenHeader: { type: apiKey, in: header, name: X-Token }
+    managerKey: { type: apiKey, in: header, name: X-Manager-Key, description: 'a new one at every start, in `manager.key` of the data folder; opens /api/manager/* on the local port and nothing else' }
     tokenCookie: { type: apiKey, in: cookie, name: ssd_token, description: 'set by the pairing link; HttpOnly, SameSite=Lax' }
     webhookBearer: { type: http, scheme: bearer, description: 'the webhook key (`ssd webhook`): opens /api/hook/* and nothing else; `X-Token` carries it too' }
     webhookKeyQuery: { type: apiKey, in: query, name: key, description: 'the webhook key, for senders that cannot set a header; only on /api/hook/*' }
@@ -1055,7 +1274,7 @@ components:
       description: unknown id, device, screen or window
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     Conflict:
-      description: the action is already running or cannot be done now
+      description: the action is already running or cannot be done now, or the list being saved changed after it was read
       content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
     TooLarge:
       description: the body is over the limit for this route
@@ -1076,6 +1295,45 @@ components:
       required: [error]
       properties:
         error: { type: string }
+    ManagerApp:
+      type: object
+      required: [id, name, source, hidden, hasIcon, iconVersion, missing, originalName, renamed, ownIcon]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        source: { enum: [taskbar, custom], description: 'pinned to the taskbar, or added in the manager' }
+        hidden: { type: boolean }
+        hasIcon: { type: boolean }
+        iconVersion: { type: string }
+        missing: { type: boolean, description: the file of an added app is not there anymore }
+        originalName: { type: string, description: what the name goes back to }
+        renamed: { type: boolean }
+        ownIcon: { type: boolean }
+        path: { type: string, description: only the added ones }
+        args: { type: string }
+        cwd: { type: string }
+    ManagerRefusal:
+      type: object
+      required: [error, reason]
+      properties:
+        error: { type: string }
+        reason: { enum: [path, extension, relative, network, missing, not-a-file, name, args, folder, limit, duplicate, taskbar, in-use, icon] }
+        macros: { type: array, items: { type: string }, description: 'with `in-use`, the macros that open or place the app' }
+    Sections:
+      type: array
+      description: the tabs the panel shows, in order
+      minItems: 1
+      maxItems: 5
+      uniqueItems: true
+      contains: { const: apps }
+      items: { enum: [apps, windows, sound, pc, power] }
+    Revision:
+      type: integer
+      minimum: 0
+      maximum: 4294967295
+      description: >-
+        Changes when a saved list does. Send the one you read: if the list changed meanwhile, the answer is `409` and nothing is written.
+        A body without it saves over whatever is there.
     Ok:
       type: object
       required: [ok]
@@ -1233,8 +1491,12 @@ components:
         name: { type: string }
     EditorData:
       type: object
-      required: [shortcuts, macros, apps, devices, screens]
+      required: [shortcuts, macros, apps, devices, screens, revisions]
       properties:
+        revisions:
+          type: object
+          required: [shortcuts, macros, apps]
+          properties: { shortcuts: { $ref: '#/components/schemas/Revision' }, macros: { $ref: '#/components/schemas/Revision' }, apps: { $ref: '#/components/schemas/Revision' } }
         shortcuts: { type: array, items: { $ref: '#/components/schemas/EditorShortcut' } }
         macros: { type: array, items: { $ref: '#/components/schemas/Macro' } }
         apps: { type: array, items: { $ref: '#/components/schemas/EditorApp' } }
@@ -1247,8 +1509,10 @@ components:
         screens: { type: integer, minimum: 1 }
     Layout:
       type: object
-      required: [apps, shortcuts]
+      required: [apps, shortcuts, sections, revisions]
       properties:
+        sections: { $ref: '#/components/schemas/Sections' }
+        revisions: { type: object, required: [apps, shortcuts, sections], properties: { apps: { $ref: '#/components/schemas/Revision' }, shortcuts: { $ref: '#/components/schemas/Revision' }, sections: { $ref: '#/components/schemas/Revision' } } }
         apps: { type: array, items: { $ref: '#/components/schemas/TileKey' } }
         shortcuts: { type: array, items: { $ref: '#/components/schemas/TileKey' } }
 

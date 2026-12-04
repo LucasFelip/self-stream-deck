@@ -19,6 +19,9 @@ O arquivo aceita BOM e é conferido ao iniciar: valores de tipo errado, ids repe
 | `iosPort` | `7880` | HTTPS do iPhone. |
 | `iosCaPort` | `7881` | HTTP que só serve o certificado público da autoridade (sem token, sem segredo). |
 | `hidden` | `[]` | Identificadores de apps da barra de tarefas a esconder (veja `GET /api/apps`). |
+| `customApps` | ausente | Os programas acrescentados pelo gerenciador: `{ "id", "name", "path", "args", "cwd" }`, até 60, só `.exe` e `.lnk` deste PC. Um item inválido é ignorado, com aviso no log. |
+| `appOverrides` | ausente | Nome e imagem trocados no gerenciador: `{ "<id>": { "name", "icon" } }`; as imagens ficam em `custom-icons\`. Apague a entrada para voltar ao original. |
+| `sections` | todas | As abas do painel, na ordem: `"apps"`, `"windows"`, `"sound"`, `"pc"`, `"power"`; `apps` não pode faltar. Escolhidas no gerenciador; uma lista inválida mostra todas, com aviso no log. |
 | `editor` | `true` | `false` desliga o editor de botões: atalhos, macros e apps só mudam editando o arquivo. |
 | `powerControls` | `true` | `false` remove as ações de energia da API. |
 | `shortcuts` | exemplos | Lista de `{ "id", "label", "keys" }`, com `keys` como `ctrl+shift+esc`. |

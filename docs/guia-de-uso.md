@@ -71,7 +71,25 @@ Menu **⚙ → Editar botões** (ou direto no `config.json`). Duas abas:
 - **Macros:** uma lista de passos executados em ordem com um toque (a tecla mostra "n passos" e fica marcada enquanto roda). Passos disponíveis: abrir ou focar um app; posicionar a janela de um app (metade esquerda, direita ou tela cheia, em uma tela); pressionar teclas; tecla de mídia; definir o volume; mudo do som; mudo do microfone; trocar a saída ou a entrada de áudio padrão; esperar (0,5 a 10 s); ligar ou desligar a câmera do celular. As macros aparecem na tela Apps, junto dos apps. Se um passo falha (app fechado, dispositivo ausente), os outros continuam e o aviso diz quantos falharam.
 - **Apps:** ocultar ou mostrar os apps da barra de tarefas.
 
+O que é salvo (e a ordem das teclas, mudada segurando e arrastando) aparece na hora nos outros celulares e navegadores com o painel aberto. Se a lista que você está editando for salva em outro painel antes de você
+salvar, aparece um aviso: *Recarregar* mostra a versão atual (e descarta as suas mudanças naquela lista); *Continuar editando* mantém o rascunho,
+que segue sem salvar.
+
 **Segurança:** o agente só aceita passos de uma lista fixa e confere tudo ao salvar (apps por identificador da barra de tarefas, dispositivos pela lista atual, teclas pelos nomes conhecidos). Não existe passo de linha de comando, caminho de arquivo, texto digitado ou energia, e uma tecla que escreve (letra, número, Enter, Espaço) só é aceita junto de Ctrl, Alt ou Win. Mesmo assim, quem tem o token passa a poder montar atalhos de teclado pelo celular; para impedir, ponha `"editor": false` no `config.json`.
+
+## Apps do PC (no gerenciador)
+
+O **gerenciador** abre o painel numa janela do PC: pelo menu Iniciar (**Self Stream Deck**), com duplo clique no ícone perto do relógio ou pelo item *Abrir gerenciador* dele. Clique em *Gerenciador conectado*, no canto do painel (ou **⚙ → Apps do PC**):
+
+- **Adicionar app** abre a escolha de arquivos do Windows para um programa (`.exe`) ou atalho (`.lnk`); também dá para **arrastar** os arquivos do Explorer para a janela. Arquivos da rede não são aceitos.
+- Em cada app dá para mudar o **nome** e a **imagem** (PNG, JPG, WebP ou ICO) e voltar aos originais. Nos que você adicionou, também os **argumentos** e a **pasta inicial**.
+- **Ocultar** tira o botão do celular; **Remover** apaga um app que você adicionou (o programa continua no PC). Um app usado numa macro precisa sair dela antes.
+
+A parte **Painel**, a primeira, mostra o celular como ele está, deitado ou em pé: arraste um botão sobre outro para trocar os dois (ou sobre um espaço vazio para levá-lo ao fim), arraste as abas, e clique para ver as propriedades ao lado.
+
+Na parte **Abas** você escolhe quais abas o celular mostra e a ordem delas (arrastando ou pelas setas); *Apps* sempre aparece e *Energia* não pode ser escondida com um desligamento agendado.
+
+Tudo aparece nos celulares na hora. Aberto como administrador, o gerenciador não aceita arrastar arquivos (é uma regra do Windows) e avisa.
 
 ## Notificações
 

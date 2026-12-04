@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..', '..');
 const EXE = process.env.SSD_AGENT_EXE || path.join(ROOT, 'agent', 'target', 'release', process.platform === 'win32' ? 'ssd.exe' : 'ssd');
@@ -287,7 +287,7 @@ const step = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
       });
       const get = async (route) => JSON.parse((await request(route, { headers: auth })).body);
       const editor = await get('/api/editor');
-      assert.deepStrictEqual(Object.keys(editor), ['shortcuts', 'macros', 'apps', 'devices', 'screens']);
+      assert.deepStrictEqual(Object.keys(editor), ['shortcuts', 'macros', 'apps', 'devices', 'screens', 'revisions']);
       const brave = editor.apps.find((a) => a.name === 'Brave').id;
       const shortcuts = await send('/api/editor/shortcuts', { items: [{ id: 'copy', label: 'Copiar', keys: 'Ctrl+C' }] });
       assert.deepStrictEqual(shortcuts.json.shortcuts, [{ id: 'copy', label: 'Copiar', keys: 'ctrl+c', display: 'Ctrl+C' }]);
@@ -353,6 +353,73 @@ const step = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
       const data = JSON.parse(text.split('data: ')[1].split('\n')[0]);
       assert.strictEqual(data.access, 'allowed');
       assert.deepStrictEqual(data.notifications.map((n) => n.app), ['WhatsApp'], 'the default config lists WhatsApp only');
+    });
+    await step('manager: a new key at every start, the old one stops working, the log and the diagnosis never show it', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssd-agent-check-manager-'));
+      const port = PORT + 60;
+      fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ token: TOKEN, port }));
+      const ask = (headers, method = 'GET', route = '/api/manager/ping') => new Promise((resolve) => {
+        const req = http.request({ host: '127.0.0.1', port, path: route, method, headers }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+        req.on('error', () => resolve(0));
+        req.end();
+      });
+      // the agent writes its log to the output; the scheduled task is what saves it as server.log
+      let printed = '';
+      const run = async () => {
+        const child = spawn(EXE, ['--data-dir', dir, '--web-dir', WEB, '--port', String(port), '--fake-platform', '--no-tray'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, SSD_NO_FIREWALL: '1' } });
+        child.stdout.on('data', (chunk) => { printed += chunk; });
+        child.stderr.on('data', (chunk) => { printed += chunk; });
+        for (let attempt = 0; attempt < 40 && (await ask({ 'X-Token': TOKEN }, 'GET', '/api/ping')) !== 200; attempt += 1) await sleep(250);
+        return child;
+      };
+      // a killed process has no exit code, only a signal: asking twice must not wait for a second 'exit'
+      const stop = async (child) => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        child.kill();
+        await new Promise((resolve) => child.once('exit', resolve));
+      };
+      const key = () => fs.readFileSync(path.join(dir, 'manager.key'), 'utf8');
+      let child = await run();
+      try {
+        const first = key();
+        assert.match(first, /^[0-9a-f]{64}$/);
+        assert.strictEqual(await ask({ 'X-Manager-Key': first }), 200);
+        assert.strictEqual(await ask({ 'X-Token': TOKEN }), 401);
+        assert.strictEqual(await ask({ 'X-Manager-Key': first }, 'POST', '/api/manager/anything'), 404);
+        await stop(child);
+        child = await run();
+        const second = key();
+        assert.notStrictEqual(second, first);
+        assert.strictEqual(await ask({ 'X-Manager-Key': first }), 401);
+        assert.strictEqual(await ask({ 'X-Manager-Key': second }), 200);
+        await stop(child); // everything it had to print is out
+        assert.ok(printed.split('\n').some((line) => line.includes('audit') && line.includes('/api/manager/anything')), `no audit line for the manager action: ${printed}`);
+        assert.ok(!printed.includes(first) && !printed.includes(second), 'a key in the log');
+        // an added app: its path stays out of the log and of the diagnosis
+        const program = path.join(dir, 'caminho-segredo.exe');
+        fs.writeFileSync(program, 'x');
+        child = await run();
+        const third = key();
+        const added = await new Promise((resolve, reject) => {
+          const body = JSON.stringify({ path: program });
+          const req = http.request({ host: '127.0.0.1', port, path: '/api/manager/apps', method: 'POST', headers: { 'X-Manager-Key': third, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+          req.on('error', reject);
+          req.end(body);
+        });
+        assert.strictEqual(added, 200);
+        assert.match(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'), /caminho-segredo/);
+        await stop(child);
+        assert.ok(!printed.includes('caminho-segredo'), 'the path of an added app in the log');
+        // a key that somehow got into the log still does not leave in the diagnosis
+        fs.writeFileSync(path.join(dir, 'server.log'), `a line with ${third}\n`);
+        const report = spawnSync(EXE, ['diagnose', '--data-dir', dir], { encoding: 'utf8', timeout: 90000 });
+        assert.match(report.stdout, /end of the log:/);
+        assert.ok(!report.stdout.includes(third) && !report.stdout.includes(second) && !report.stdout.includes(first), 'the diagnosis shows a key');
+        assert.ok(!report.stdout.includes('caminho-segredo'), 'the diagnosis shows the path of an added app');
+      } finally {
+        await stop(child);
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      }
     });
     await step('/api/requests counts the routes (static files as one)', async () => {
       const r = JSON.parse((await request('/api/requests', { headers: auth })).body);

@@ -112,6 +112,12 @@ body {
 .nav-end { flex: none; }
 .nav-end .icon-btn { width: var(--touch); height: var(--touch); }
 
+/* only in the manager window of the PC: whether it has permission */
+.manager-status { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 0; border: 0; background: transparent; color: var(--muted); font-family: inherit; font-size: 0.55rem; font-weight: 600; line-height: 1.2; cursor: pointer; }
+.manager-status i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.manager-status.refused i { background: var(--warn); }
+.manager-status small { font: inherit; font-weight: 400; }
+
 .icon-btn {
   display: grid;
   place-items: center;
@@ -154,6 +160,8 @@ body {
   .tabs { flex-direction: column; padding: 0 1px; }
   .tab { width: 100%; }
   .nav-end { display: flex; justify-content: center; height: var(--touch); margin-top: auto; }
+  .manager-status { margin-top: auto; padding-bottom: 4px; }
+  .manager-status + .nav-end { margin-top: 0; }
   /* the menu opens beside the rail, from the bottom, 8 px from the screen edge */
   .menu { left: calc(var(--rail-w) + var(--safe-left) + 6px); bottom: calc(8px + var(--safe-bottom)); }
 }
@@ -168,6 +176,7 @@ body {
   }
   .tabs { flex: 1; min-width: 0; }
   .tab { flex: 1 1 0; height: auto; margin: 3px 2px; }
+  .manager-status { position: fixed; top: var(--safe-top); left: calc(10px + var(--safe-left)); z-index: var(--z-nav-end); flex-direction: row; gap: 5px; height: var(--strip-h); }
   /* six destinations fill the bar, so the gear rides on a row at the top */
   .nav-end { position: fixed; top: var(--safe-top); z-index: var(--z-nav-end); display: flex; align-items: center; height: var(--strip-h); }
   .nav-end { right: calc(4px + var(--safe-right)); }

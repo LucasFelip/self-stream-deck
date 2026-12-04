@@ -64,6 +64,10 @@ async function fakeDeck() {
     calls: [],
     down: false, // true: the PC "went away" (the state answers 503)
     layout: { apps: [], shortcuts: [] },
+    sections: ['apps', 'windows', 'sound', 'pc', 'power'], // the tabs the manager chose
+    managerKey: 'chave-de-teste-do-gerenciador', // what /api/manager/* asks for
+    // how many times each saved list changed; a test bumps one to play a save made on another phone
+    revisions: { shortcuts: 1, macros: 1, apps: 1, layout: { apps: 1, shortcuts: 1 } },
     power: { enabled: true, hibernate: false, fastStartup: false, uptimeSec: 3 * 3600, lastBoot: '2026-10-22T08:00:00', rebootPending: false, scheduled: null, openApps: [{ name: 'Navegador', count: 2 }, { name: 'Editor', count: 1 }] },
     // what the Janelas and PC pages ask for: coherent canned answers (a test can change them between steps)
     drives: [{ name: 'C:', label: 'Sistema', totalGB: 500, freeGB: 200 }, { name: 'D:', label: 'Laika', totalGB: 730, freeGB: 195 }, { name: 'E:', label: 'Strelka', totalGB: 466, freeGB: 408 }], // the disk card's drives
@@ -120,6 +124,13 @@ data: ${JSON.stringify(value)}
   model.shortcuts = [{ id: 'copy', label: 'Copiar', keys: 'ctrl+c', display: 'Ctrl+C' }, { id: 'paste', label: 'Colar', keys: 'ctrl+v', display: 'Ctrl+V' }];
   model.macros = [];
   model.hidden = []; // app ids the editor hid from the deck
+  // the manager's routes (the window of the PC): an app added by it carries `custom`, `path`, `args` and `cwd`
+  model.refuse = {}; // path -> the reason adding it is refused with
+  model.inUse = {}; // app id -> the macros that keep it from being removed
+  model.managerFails = 0; // not zero: every manager change answers this status
+  model.uploads = {}; // app id -> the bytes of the picture the manager sent
+  model.refuseTabs = null; // 'scheduled': saving the tabs is refused for that reason
+  model.tabsRevision = 1;
   // the phone camera as the PC webcam: what the PC says about the stream, whether anybody uses the picture, and the direct virtual camera
   model.direct = { name: 'Stream Deck Camera', installed: false, inUse: false, busy: false };
   model.cameraStatus = { live: false, fps: 0, kbps: 0, viewers: 0, wanted: false, ageMs: null };
@@ -159,17 +170,72 @@ data: ${JSON.stringify(sampleReply())}
     drives: [{ name: 'C:', label: 'Sistema', fs: 'NTFS', totalGB: 500, freeGB: 200 }],
   });
 
+  const readBytes = (req) => new Promise((resolve) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+  });
+  let version = 0;
+  // like the agent: only the key opens these, and every change says which apps there are now
+  function managerRoute(req, res, url, body) {
+    if (req.headers['x-manager-key'] !== model.managerKey) return sendJson(res, 401, { error: 'unauthorized' });
+    const [, , , , id, field] = url.pathname.split('/');
+    const original = (app) => app.originalName ?? app.name;
+    if (req.method === 'GET') {
+      return sendJson(res, 200, { apps: model.apps.map((app) => ({
+        id: app.id, name: app.name, originalName: original(app), source: app.custom ? 'custom' : 'taskbar', hidden: model.hidden.includes(app.id),
+        hasIcon: Boolean(app.hasIcon || model.uploads[app.id]), iconVersion: app.iconVersion || '', missing: Boolean(app.missing),
+        renamed: app.name !== original(app), ownIcon: Boolean(model.uploads[app.id]), ...(app.custom ? { path: app.path, args: app.args, cwd: app.cwd } : {}),
+      })) });
+    }
+    if (model.managerFails) return sendJson(res, model.managerFails, { error: 'o disco do PC falhou' });
+    const done = (more = {}) => { model.state = { ...model.state, appsRev: model.state.appsRev + 1 }; sendJson(res, 200, { ok: true, ...more }); model.pushPanel('refresh'); };
+    if (!id) {
+      const reason = model.refuse[body.path];
+      if (reason) return sendJson(res, reason === 'duplicate' ? 409 : 400, { error: reason, reason });
+      const name = body.path.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+      const added = { id: `x${String(model.apps.length).padStart(12, '0')}`, name, originalName: name, hasIcon: false, iconVersion: '', custom: true, path: body.path, args: '', cwd: '' };
+      model.apps = [...model.apps, added];
+      return done({ id: added.id });
+    }
+    const app = model.apps.find((candidate) => candidate.id === id);
+    if (!app) return sendJson(res, 404, { error: 'unknown app' });
+    const change = (part) => { model.apps = model.apps.map((candidate) => (candidate.id === id ? { ...candidate, ...part } : candidate)); };
+    if (field === 'name') change({ originalName: original(app), name: req.method === 'DELETE' ? original(app) : body.name });
+    else if (field === 'icon') {
+      if (req.method === 'DELETE') delete model.uploads[id];
+      else model.uploads[id] = body;
+      version += 1;
+      change({ iconVersion: req.method === 'DELETE' ? '' : `own${version}` });
+    } else if (!app.custom) return sendJson(res, 409, { error: 'pinned', reason: 'taskbar' });
+    else if (req.method === 'DELETE') {
+      if (model.inUse[id]) return sendJson(res, 409, { error: 'macros use this app', reason: 'in-use', macros: model.inUse[id] });
+      model.apps = model.apps.filter((candidate) => candidate.id !== id);
+    } else {
+      if (body.cwd === 'pasta-que-nao-existe') return sendJson(res, 400, { error: 'folder', reason: 'folder' });
+      change({ args: body.args ?? app.args, cwd: body.cwd ?? app.cwd });
+    }
+    return done();
+  }
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && isStaticPath(url.pathname)) return serveStatic(req, res, url.pathname);
-    const body = req.method === 'POST' ? await readJson(req, 64 * 1024).catch(() => ({})) : undefined;
+    const picture = req.method === 'POST' && /^\/api\/manager\/apps\/[^/]+\/icon$/.test(url.pathname);
+    const body = picture ? await readBytes(req) : req.method === 'POST' ? await readJson(req, 64 * 1024).catch(() => ({})) : undefined;
     model.calls.push({ method: req.method, path: url.pathname, body, topics: url.searchParams.get('topics') });
     const key = `${req.method} ${url.pathname}`;
+    const own = req.method === 'GET' && url.pathname.startsWith('/api/icon/') ? model.uploads[url.pathname.slice('/api/icon/'.length)] : null;
+    if (own) {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+      return res.end(own);
+    }
     if (req.method === 'GET' && url.pathname.startsWith('/api/icon/') && model.icons[url.pathname.slice('/api/icon/'.length)]) {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
       return res.end(model.icons[url.pathname.slice('/api/icon/'.length)]);
     }
-    if (key === 'GET /api/apps') return sendJson(res, 200, { host: 'PC-TESTE', apps: model.apps.filter((app) => !model.hidden.includes(app.id)) });
+    // like the agent: only the id, the name and the icon, and a picture the manager sent counts as one
+    if (key === 'GET /api/apps') return sendJson(res, 200, { host: 'PC-TESTE', apps: model.apps.filter((app) => !model.hidden.includes(app.id)).map((app) => ({ id: app.id, name: app.name, hasIcon: Boolean(app.hasIcon || model.uploads?.[app.id]), iconVersion: app.iconVersion || '' })) });
     if (key === 'GET /api/state') return model.down ? sendJson(res, 503, { error: 'down' }) : sendJson(res, 200, model.state);
     if (key === 'GET /api/shortcuts') return sendJson(res, 200, { shortcuts: model.shortcuts.map(({ id, label, display }) => ({ id, label, display })) });
     if (key === 'GET /api/macros') return sendJson(res, 200, { macros: model.macros.map((macro) => ({ id: macro.id, label: macro.label, page: macro.page || 'shortcuts', steps: Array.isArray(macro.steps) ? macro.steps.length : macro.steps })) });
@@ -182,13 +248,34 @@ data: ${JSON.stringify(sampleReply())}
         apps: model.apps.map((app) => ({ ...app, hidden: model.hidden.includes(app.id), canPlace: true })),
         devices: { playback: pick(model.audio.playback), capture: pick(model.audio.capture) },
         screens: model.screens.length || 1,
+        revisions: { shortcuts: model.revisions.shortcuts, macros: model.revisions.macros, apps: model.revisions.apps },
       });
     }
-    if (key === 'GET /api/layout') return sendJson(res, 200, model.layout);
+    const layoutNow = () => ({ ...model.layout, sections: model.sections, revisions: { ...model.revisions.layout, sections: model.tabsRevision } });
+    if (key === 'GET /api/layout') return sendJson(res, 200, layoutNow());
+    if (url.pathname.startsWith('/api/manager/apps')) return managerRoute(req, res, url, body);
+    if (key === 'POST /api/manager/sections') {
+      if (req.headers['x-manager-key'] !== model.managerKey) return sendJson(res, 401, { error: 'unauthorized' });
+      if (model.managerFails) return sendJson(res, model.managerFails, { error: 'o disco do PC falhou' });
+      if (model.refuseTabs) return sendJson(res, 409, { error: 'refused', reason: model.refuseTabs });
+      if (body.revision !== undefined && body.revision !== model.tabsRevision) return sendJson(res, 409, { error: 'changed' });
+      model.sections = body.sections;
+      model.tabsRevision += 1;
+      sendJson(res, 200, { sections: model.sections, revision: model.tabsRevision });
+      return model.pushPanel('refresh');
+    }
+    if (key === 'GET /api/manager/ping') {
+      return req.headers['x-manager-key'] === model.managerKey ? sendJson(res, 200, { ok: true }) : sendJson(res, 401, { error: 'unauthorized' });
+    }
     if (key === 'GET /api/pair-code') return sendJson(res, 200, { code: 'codigo-de-teste' });
+    const changed = () => sendJson(res, 409, { error: 'this list was changed somewhere else after it was read' });
+    const stale = (now) => body.revision !== undefined && body.revision !== now;
     if (key === 'POST /api/layout') {
+      if (model.layoutDelayMs) await sleep(model.layoutDelayMs); // a slow PC
+      if (stale(model.revisions.layout[body.page])) return changed();
       model.layout = { ...model.layout, [body.page]: body.order };
-      return sendJson(res, 200, model.layout);
+      model.revisions.layout[body.page] += 1;
+      return sendJson(res, 200, layoutNow());
     }
     if (key === 'GET /api/monitor/fps') return sendJson(res, 200, model.fps ?? null);
     if (key === 'GET /api/windows') return sendJson(res, 200, { windows: model.windows });
@@ -262,18 +349,21 @@ data: ${JSON.stringify(sampleReply())}
     }
     // the button editor saves like the real agent: ids for the new items, the same list back
     if (key === 'POST /api/editor/shortcuts') {
+      if (stale(model.revisions.shortcuts)) return changed();
       let n = 0;
       model.shortcuts = body.items.map((item) => ({ id: item.id || `atalho-${(n += 1)}${Date.now() % 1000}`, label: item.label, keys: item.keys, display: item.keys.split('+').map((token) => token.charAt(0).toUpperCase() + token.slice(1)).join('+') }));
-      return sendJson(res, 200, { shortcuts: model.shortcuts });
+      return sendJson(res, 200, { shortcuts: model.shortcuts, revision: (model.revisions.shortcuts += 1) });
     }
     if (key === 'POST /api/editor/macros') {
+      if (stale(model.revisions.macros)) return changed();
       let n = 0;
       model.macros = body.items.map((item) => ({ id: item.id || `macro-${(n += 1)}${Date.now() % 1000}`, label: item.label, page: item.page || 'shortcuts', steps: item.steps }));
-      return sendJson(res, 200, { macros: model.macros });
+      return sendJson(res, 200, { macros: model.macros, revision: (model.revisions.macros += 1) });
     }
     if (key === 'POST /api/editor/apps') {
+      if (stale(model.revisions.apps)) return changed();
       model.hidden = body.hidden;
-      return sendJson(res, 200, { ok: true });
+      return sendJson(res, 200, { ok: true, revision: (model.revisions.apps += 1) });
     }
     // the answers the real agent gives (contracts/openapi.yaml), so a page that reads them is tested against the truth
     if (req.method === 'POST' && url.pathname.startsWith('/api/launch/')) return sendJson(res, 200, { ok: true, name: model.apps.find((app) => app.id === url.pathname.split('/').pop())?.name || 'App', action: 'launched' });
@@ -414,6 +504,18 @@ async function launchBrowser({ width = 412, height = 915 } = {}) {
         }
         await page.touch('touchEnd', to.x, to.y);
       },
+      /** a key pressed on the keyboard, on whatever has the focus */
+      async key(name) {
+        const keys = { Tab: [9, '\t'], Enter: [13, '\r'], Space: [32, ' '], Escape: [27, ''] };
+        const [code, text] = keys[name];
+        const event = { key: name === 'Space' ? ' ' : name, code: name, windowsVirtualKeyCode: code };
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...(text ? { text } : {}) });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+      },
+      /** a mouse button pressed, moved or released at a point */
+      mouse: (type, x, y) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }),
+      /** text typed into whatever has the focus */
+      type: (text) => send('Input.insertText', { text }),
       /** a PNG of the page, written to `file` (for looking at a layout by hand) */
       async shot(file) {
         const { data } = await send('Page.captureScreenshot', { format: 'png' });

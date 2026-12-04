@@ -34,7 +34,9 @@ export function GameWatcher() {
   const { goToPage, pages } = pager;
   const trySlide = () => {
     if (!wantSlide.current) return;
-    if (busy() || onMonitor) { wantSlide.current = false; return; }
+    // nowhere to slide to when the PC tab is hidden: the floating counter stays
+    const hidden = pages.length > 0 && !pages.some((page) => page.section === 'pc');
+    if (busy() || onMonitor || hidden) { wantSlide.current = false; return; }
     if (goToPage('pc')) {
       wantSlide.current = false;
       paneStore.set('monitor');

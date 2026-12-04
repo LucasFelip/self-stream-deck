@@ -5,10 +5,12 @@ mod apps;
 mod audio;
 mod automation;
 mod camera;
+mod customroutes;
 mod editor;
 pub mod embedded;
 mod events;
 mod hooks;
+mod manager;
 mod media;
 mod monitorroutes;
 mod powerroutes;
@@ -78,6 +80,8 @@ pub struct AppState {
     pub art: Mutex<ArtCache>,
     /// the taskbar apps
     pub apps: Mutex<apps::AppsState>,
+    /// held while the added apps are being looked at
+    custom_sync: tokio::sync::Mutex<()>,
     /// who listens to which live topic
     pub hub: events::Hub,
     /// the phone's camera as a webcam
@@ -86,6 +90,8 @@ pub struct AppState {
     pub push: Mutex<PushStore>,
     /// the automation rules and where they stand (ADR 0011)
     pub rules: Mutex<automation::Runtime>,
+    /// the key of the manager window, new at every start (`new_manager_key`); none until then
+    manager_key: Mutex<Option<String>>,
     /// the shutdown this agent scheduled, for the countdown on the phone
     pub scheduled: Mutex<Option<Scheduled>>,
     /// macros being run (one run of each at a time)
@@ -113,10 +119,12 @@ impl AppState {
             guard,
             host: machine_name.to_owned(),
             apps: Mutex::new(apps::AppsState::default()),
+            custom_sync: tokio::sync::Mutex::new(()),
             hub: events::Hub::default(),
             camera: Arc::new(camera::Camera::default()),
             push: Mutex::new(push),
             rules: Mutex::new(automation::Runtime::default()),
+            manager_key: Mutex::new(None),
             scheduled: Mutex::new(None),
             info_cache: Mutex::new(None),
             running_macros: Mutex::new(Default::default()),
@@ -129,6 +137,16 @@ impl AppState {
             counts: Mutex::new(HashMap::new()),
             since: stats::iso_now(),
         });
+        if state
+            .config
+            .locked()
+            .get("sections")
+            .is_some_and(|value| ssd_core::sections::check(value).is_none())
+        {
+            tracing::warn!(
+                "sections in config.json is not a valid list of tabs: every tab is shown"
+            );
+        }
         apps::load_cached(&state);
         state
     }

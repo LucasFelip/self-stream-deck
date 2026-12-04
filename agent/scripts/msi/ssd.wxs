@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Self Stream Deck installer (WiX 3.14). Built by agent/scripts/msi/build-msi.ps1:
-    candle -dVersion=0.1.0 -dExe=...\ssd.exe -dScripts=...\scripts ssd.wxs   then   light ssd.wixobj
+    candle -dVersion=0.1.0 -dExe=...\ssd.exe -dManager=...\ssd-manager.exe [-dLoader=...\WebView2Loader.dll] -dScripts=...\scripts ssd.wxs
+    then   light ssd.wixobj
 
-  What it does: copies ssd.exe and its helper scripts into Program Files\Self Stream Deck, makes a Start Menu shortcut, registers the
-  "Self Stream Deck" scheduled task (starts at logon, hidden, as administrator) and starts it. Uninstalling removes the task, the
-  firewall rules and the files; %APPDATA%\SelfStreamDeck (the pairing token and the certificates) stays.
+  What it does: copies ssd.exe, the manager (ssd-manager.exe) and the helper scripts into Program Files\Self Stream Deck, makes two Start
+  Menu shortcuts (the manager, and one that starts the agent), registers the "Self Stream Deck" scheduled task (starts at logon, hidden,
+  as administrator) and starts it. Uninstalling closes both programs and removes the task, the firewall rules and the files;
+  %APPDATA%\SelfStreamDeck (the pairing token, the certificates and the added apps) stays.
 
   Public properties:  MIGRATEFROM="C:\old\data"   copies config.json and tls\ from an earlier install (the phone stays paired)
                       NOSTART=1                    registers the task without starting it
@@ -35,6 +37,15 @@
       <Component Id="AgentExe" Guid="*" Win64="yes">
         <File Id="ssd.exe" Source="$(var.Exe)" KeyPath="yes" />
       </Component>
+      <Component Id="ManagerExe" Guid="*" Win64="yes">
+        <File Id="ssd_manager.exe" Name="ssd-manager.exe" Source="$(var.Manager)" KeyPath="yes" />
+      </Component>
+      <!-- only a build with MinGW needs it: with Visual Studio the loader is inside the manager -->
+      <?ifdef Loader ?>
+      <Component Id="WebView2Loader" Guid="*" Win64="yes">
+        <File Id="WebView2Loader.dll" Name="WebView2Loader.dll" Source="$(var.Loader)" KeyPath="yes" />
+      </Component>
+      <?endif?>
       <Component Id="Launcher" Guid="*" Win64="yes">
         <File Id="launch_hidden.vbs" Source="$(var.Scripts)\launch-hidden.vbs" KeyPath="yes" />
       </Component>
@@ -48,7 +59,9 @@
 
     <DirectoryRef Id="ProgramMenuFolder">
       <Component Id="StartMenuShortcut" Guid="*" Win64="yes">
-        <Shortcut Id="StartShortcut" Name="Self Stream Deck" Description="Inicia o agente do Self Stream Deck"
+        <Shortcut Id="ManagerShortcut" Name="Self Stream Deck" Description="Escolha o que aparece no celular"
+                  Target="[INSTALLFOLDER]ssd-manager.exe" WorkingDirectory="INSTALLFOLDER" Icon="ssd.ico" />
+        <Shortcut Id="StartShortcut" Name="Iniciar o agente do Self Stream Deck" Description="Inicia o agente do Self Stream Deck"
                   Target="[SystemFolder]wscript.exe" Arguments="//B //Nologo &quot;[INSTALLFOLDER]launch-hidden.vbs&quot; &quot;[INSTALLFOLDER]ssd.exe&quot; &quot;[%APPDATA]\SelfStreamDeck&quot;"
                   WorkingDirectory="INSTALLFOLDER" Icon="ssd.ico" />
         <RegistryValue Root="HKCU" Key="Software\SelfStreamDeck" Name="shortcut" Type="integer" Value="1" KeyPath="yes" />
@@ -57,6 +70,10 @@
 
     <Feature Id="Main" Title="Self Stream Deck" Level="1">
       <ComponentRef Id="AgentExe" />
+      <ComponentRef Id="ManagerExe" />
+      <?ifdef Loader ?>
+      <ComponentRef Id="WebView2Loader" />
+      <?endif?>
       <ComponentRef Id="Launcher" />
       <ComponentRef Id="TaskRegister" />
       <ComponentRef Id="TaskRemove" />

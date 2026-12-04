@@ -37,6 +37,8 @@ fn app_configured(platform: Platform, config_json: &str) -> (Router, PathBuf) {
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    // Windows reuses process numbers: a folder left by an earlier run would bring its app cache into this one
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("index.html"), "<title>deck</title>").unwrap();
     std::fs::write(dir.join("pair.html"), "<title>pair</title>").unwrap();
@@ -217,7 +219,11 @@ async fn pair_code_and_layout_are_answered_here() {
     let code = body_of(call(&app, "GET", "/api/pair-code", &auth).await).await;
     assert_eq!(code, serde_json::json!({ "code": "tok" }));
     let layout = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
-    assert_eq!(layout, serde_json::json!({ "apps": [], "shortcuts": [] }));
+    assert_eq!(
+        (&layout["apps"], &layout["shortcuts"]),
+        (&serde_json::json!([]), &serde_json::json!([]))
+    );
+    assert!(layout["revisions"]["apps"].is_u64());
 
     let saved = post(
         &app,
@@ -226,10 +232,10 @@ async fn pair_code_and_layout_are_answered_here() {
     )
     .await;
     assert_eq!(saved.status(), StatusCode::OK);
-    assert_eq!(
-        body_of(saved).await,
-        serde_json::json!({ "apps": ["a:one", "s:two"], "shortcuts": [] })
-    );
+    let saved = body_of(saved).await;
+    assert_eq!(saved["apps"], serde_json::json!(["a:one", "s:two"]));
+    assert_eq!(saved["shortcuts"], serde_json::json!([]));
+    assert_ne!(saved["revisions"]["apps"], layout["revisions"]["apps"]);
     let again = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
     assert_eq!(again["apps"], serde_json::json!(["a:one", "s:two"]));
 }
@@ -1050,6 +1056,219 @@ async fn the_editor_can_be_turned_off() {
 }
 
 #[tokio::test]
+async fn every_saved_change_asks_the_open_panels_to_reload() {
+    let state = state_configured(r#"{"token":"tok"}"#, everything());
+    let app = router(state.clone());
+    post(&app, "/api/refresh", "").await;
+    let apps = body_of(call(&app, "GET", "/api/apps", &[("x-token", "tok")]).await).await;
+    let hidden = format!(
+        r#"{{"hidden":["{}"]}}"#,
+        apps["apps"][0]["id"].as_str().unwrap()
+    );
+    assert!(events(&state).is_empty(), "reading asks for nothing");
+
+    for (saved, (path, body)) in [
+        (
+            "/api/editor/shortcuts",
+            r#"{"items":[{"label":"Copiar","keys":"ctrl+c"}]}"#,
+        ),
+        (
+            "/api/editor/macros",
+            r#"{"items":[{"label":"Esperar","steps":[{"type":"wait","ms":100}]}]}"#,
+        ),
+        ("/api/editor/apps", hidden.as_str()),
+        ("/api/layout", r#"{"page":"apps","order":["a:one"]}"#),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            post(&app, path, body).await.status(),
+            StatusCode::OK,
+            "{path}"
+        );
+        let queued = events(&state);
+        assert_eq!(queued.len(), saved + 1, "{path}: one event for one save");
+        assert_eq!(
+            queued[saved],
+            ("refresh".to_owned(), serde_json::Value::Null),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_change_leaves_the_panels_alone() {
+    let paths = [
+        "/api/editor/shortcuts",
+        "/api/editor/macros",
+        "/api/editor/apps",
+        "/api/layout",
+    ];
+    for (config, status) in [
+        (r#"{"token":"tok"}"#, StatusCode::BAD_REQUEST),
+        (r#"{"token":"tok","editor":false}"#, StatusCode::FORBIDDEN),
+    ] {
+        let state = state_configured(config, everything());
+        let app = router(state.clone());
+        for path in paths {
+            let bad = r#"{"items":"x","hidden":"x","page":"x"}"#;
+            assert_eq!(post(&app, path, bad).await.status(), status, "{path}");
+        }
+        assert!(events(&state).is_empty(), "{config}");
+    }
+}
+
+/// A POST body with the revision the editor saw when it opened.
+fn on_revision(body: &str, revision: &serde_json::Value) -> String {
+    format!(
+        r#"{},"revision":{revision}}}"#,
+        body.strip_suffix('}').unwrap()
+    )
+}
+
+#[tokio::test]
+async fn a_save_over_an_old_revision_is_a_409_and_keeps_what_the_other_saved() {
+    let state = state_configured(r#"{"token":"tok"}"#, everything());
+    let app = router(state.clone());
+    let auth = [("x-token", "tok")];
+    post(&app, "/api/refresh", "").await;
+    let opened = body_of(call(&app, "GET", "/api/editor", &auth).await).await;
+    let layout = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
+    let apps: Vec<String> = opened["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap().to_owned())
+        .collect();
+    let (first, second) = (
+        format!(r#"{{"hidden":["{}"]}}"#, apps[0]),
+        format!(r#"{{"hidden":["{}"]}}"#, apps[1]),
+    );
+
+    // (route, what A saves, what B saves, the revision both saw)
+    let lists = [
+        (
+            "/api/editor/shortcuts",
+            r#"{"items":[{"label":"De A","keys":"ctrl+c"}]}"#,
+            r#"{"items":[{"label":"De B","keys":"ctrl+v"}]}"#,
+            &opened["revisions"]["shortcuts"],
+        ),
+        (
+            "/api/editor/macros",
+            r#"{"items":[{"label":"De A","steps":[{"type":"wait","ms":100}]}]}"#,
+            r#"{"items":[{"label":"De B","steps":[{"type":"wait","ms":100}]}]}"#,
+            &opened["revisions"]["macros"],
+        ),
+        (
+            "/api/editor/apps",
+            first.as_str(),
+            second.as_str(),
+            &opened["revisions"]["apps"],
+        ),
+        (
+            "/api/layout",
+            r#"{"page":"apps","order":["a:one","a:two"]}"#,
+            r#"{"page":"apps","order":["a:two","a:one"]}"#,
+            &layout["revisions"]["apps"],
+        ),
+    ];
+    for (path, a, b, seen) in lists {
+        assert!(seen.is_u64(), "{path}: {seen}");
+        let saved = post(&app, path, &on_revision(a, seen)).await;
+        assert_eq!(saved.status(), StatusCode::OK, "{path}");
+        let saved = body_of(saved).await;
+        let queued = events(&state).len();
+        let before =
+            std::fs::read_to_string(state.config.locked().dir().join("config.json")).unwrap();
+
+        let refused = post(&app, path, &on_revision(b, seen)).await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT, "{path}");
+        assert!(body_of(refused).await["error"].is_string());
+        let after =
+            std::fs::read_to_string(state.config.locked().dir().join("config.json")).unwrap();
+        assert_eq!(before, after, "{path}: what A saved stays");
+        assert_eq!(
+            events(&state).len(),
+            queued,
+            "{path}: nothing changed, nothing to reload"
+        );
+
+        // the revision the save answered with is the one to build on
+        let next = if path == "/api/layout" {
+            &saved["revisions"]["apps"]
+        } else {
+            &saved["revision"]
+        };
+        assert_ne!(next, seen, "{path}");
+        let again = post(&app, path, &on_revision(b, next)).await;
+        assert_eq!(
+            again.status(),
+            StatusCode::OK,
+            "{path}: after reloading, saving works"
+        );
+    }
+}
+
+#[tokio::test]
+async fn each_list_has_its_own_revision_and_a_save_without_one_is_still_accepted() {
+    let (app, _) = app_on(everything());
+    let auth = [("x-token", "tok")];
+    let opened = body_of(call(&app, "GET", "/api/editor", &auth).await).await;
+    let layout = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
+
+    // moving keys around does not get in the way of someone editing macros, nor of the other page's order
+    assert_eq!(
+        post(&app, "/api/layout", r#"{"page":"apps","order":["a:one"]}"#)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let moved = body_of(call(&app, "GET", "/api/layout", &auth).await).await;
+    assert_ne!(moved["revisions"]["apps"], layout["revisions"]["apps"]);
+    assert_eq!(
+        moved["revisions"]["shortcuts"],
+        layout["revisions"]["shortcuts"]
+    );
+    let macros = r#"{"items":[{"label":"x","steps":[{"type":"wait","ms":100}]}]}"#;
+    let saved = post(
+        &app,
+        "/api/editor/macros",
+        &on_revision(macros, &opened["revisions"]["macros"]),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let now = body_of(call(&app, "GET", "/api/editor", &auth).await).await;
+    assert_eq!(
+        now["revisions"]["shortcuts"],
+        opened["revisions"]["shortcuts"]
+    );
+    assert_eq!(now["revisions"]["apps"], opened["revisions"]["apps"]);
+
+    // without a revision, as the panels of before send it, the save goes through
+    for (path, body) in [
+        ("/api/editor/macros", macros),
+        ("/api/editor/shortcuts", r#"{"items":[]}"#),
+        ("/api/editor/apps", r#"{"hidden":[]}"#),
+        ("/api/layout", r#"{"page":"apps","order":[]}"#),
+    ] {
+        assert_eq!(
+            post(&app, path, body).await.status(),
+            StatusCode::OK,
+            "{path}"
+        );
+        for bad in ["null", "-1", "1.5", r#""7""#, "4294967296"] {
+            let body = on_revision(body, &serde_json::from_str(bad).unwrap());
+            assert_eq!(
+                post(&app, path, &body).await.status(),
+                StatusCode::BAD_REQUEST,
+                "{path} {bad}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_macro_runs_its_steps_reports_each_one_and_hands_the_camera_back() {
     let input = Arc::new(ssd_core::ports::FakeInput::default());
     let (app, _) = app_configured(
@@ -1531,18 +1750,20 @@ async fn the_token_in_the_address_works_for_pairing_and_ping_only() {
 
 /// A state (not only a router) with this config and these ports, to step the rules by hand.
 fn rules_state(rules: &str, platform: Platform) -> Arc<AppState> {
+    state_configured(&format!(r#"{{"token":"tok","rules":{rules}}}"#), platform)
+}
+
+/// A state of its own folder, for the tests that also look inside it (the queued panel events, the rules).
+fn state_configured(config_json: &str, platform: Platform) -> Arc<AppState> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "ssd-api-rules-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    let _ = std::fs::remove_dir_all(&dir); // as in app_configured
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("config.json"),
-        format!(r#"{{"token":"tok","rules":{rules}}}"#),
-    )
-    .unwrap();
+    std::fs::write(dir.join("config.json"), config_json).unwrap();
     AppState::new(Config::load(&dir).unwrap(), "PC", dir, platform)
 }
 
@@ -1701,4 +1922,1102 @@ async fn the_rules_can_be_paused_from_the_phone_and_the_webhook_key_cannot_do_it
         .status(),
         StatusCode::UNAUTHORIZED
     );
+}
+
+// ---- the manager's routes
+
+const LOCAL: [u8; 4] = [127, 0, 0, 1];
+
+async fn manager_call(
+    app: &Router,
+    method: &str,
+    headers: &[(&str, &str)],
+    host: &str,
+    from: [u8; 4],
+    secure: bool,
+) -> StatusCode {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri("/api/manager/ping")
+        .header("host", host);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let mut request = builder.body(Body::empty()).unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from((from, 40000))));
+    if secure {
+        request.extensions_mut().insert(Secure);
+    }
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+fn key_in(state: &AppState) -> String {
+    std::fs::read_to_string(state.config.locked().dir().join("manager.key")).unwrap()
+}
+
+#[tokio::test]
+async fn every_start_writes_a_new_manager_key_and_only_the_newest_opens() {
+    let state = state_configured(r#"{"token":"tok"}"#, Platform::default());
+    let app = router(state.clone());
+    // before the agent has a key, nothing opens
+    for candidate in ["", "tok"] {
+        let headers = [("x-manager-key", candidate)];
+        assert_eq!(
+            manager_call(&app, "GET", &headers, "127.0.0.1:7878", LOCAL, false).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    state.new_manager_key().unwrap();
+    let first = key_in(&state);
+    assert_eq!(first.len(), 64, "256 bits as hex");
+    assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
+    state.new_manager_key().unwrap();
+    let second = key_in(&state);
+    assert_ne!(first, second);
+    for (key, status) in [
+        (&second, StatusCode::OK),
+        (&first, StatusCode::UNAUTHORIZED),
+    ] {
+        let headers = [("x-manager-key", key.as_str())];
+        for host in ["127.0.0.1:7878", "localhost:7878"] {
+            assert_eq!(
+                manager_call(&app, "GET", &headers, host, LOCAL, false).await,
+                status
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_token_and_the_webhook_key_do_not_open_the_manager_and_failures_lock_out() {
+    let state = state_configured(
+        r#"{"token":"tok","webhookKey":"hook-key-0123456789"}"#,
+        Platform::default(),
+    );
+    state.new_manager_key().unwrap();
+    let key = key_in(&state);
+    let app = router(state);
+    let attempts: [&[(&str, &str)]; 5] = [
+        &[],
+        &[("x-manager-key", "wrong")],
+        &[("x-token", "tok")],
+        &[("cookie", "ssd_token=tok")],
+        &[
+            ("authorization", "Bearer hook-key-0123456789"),
+            ("x-manager-key", "hook-key-0123456789"),
+        ],
+    ];
+    // ten failures in a minute, whatever was tried
+    for attempt in attempts.iter().cycle().take(10) {
+        assert_eq!(
+            manager_call(&app, "GET", attempt, "127.0.0.1:7878", LOCAL, false).await,
+            StatusCode::UNAUTHORIZED,
+            "{attempt:?}"
+        );
+    }
+    let right = [("x-manager-key", key.as_str())];
+    assert_eq!(
+        manager_call(&app, "GET", &right, "127.0.0.1:7878", LOCAL, false).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn the_manager_routes_are_not_there_for_the_network() {
+    let state = state_configured(r#"{"token":"tok"}"#, Platform::default());
+    state.new_manager_key().unwrap();
+    let key = key_in(&state);
+    let app = router(state);
+    let right = [("x-manager-key", key.as_str()), ("x-token", "tok")];
+    for (host, from, secure) in [
+        ("127.0.0.1:7878", LOCAL, true), // an HTTPS port, even from this PC
+        ("192.168.0.2:7879", [192, 168, 0, 9], true), // a phone on the Wi-Fi
+        ("127.0.0.1:7878", [192, 168, 0, 9], false),
+        ("192.168.0.2:7878", LOCAL, false),
+    ] {
+        for method in ["GET", "POST"] {
+            assert_eq!(
+                manager_call(&app, method, &right, host, from, secure).await,
+                StatusCode::NOT_FOUND,
+                "{method} {host} {from:?} {secure}"
+            );
+        }
+    }
+    // a change asked by a page of another site is refused even with the key
+    let foreign = [
+        ("x-manager-key", key.as_str()),
+        ("origin", "https://example.com"),
+    ];
+    assert_eq!(
+        manager_call(&app, "POST", &foreign, "127.0.0.1:7878", LOCAL, false).await,
+        StatusCode::FORBIDDEN
+    );
+}
+
+// ---- apps added in the manager
+
+/// An agent with a fake PC, a manager key, and a folder with "programs" to add.
+struct Manager {
+    state: Arc<AppState>,
+    app: Router,
+    taskbar: Arc<ssd_core::ports::FakeTaskbar>,
+    programs: PathBuf,
+}
+
+impl Manager {
+    /// Everything a macro needs, with this fake taskbar to see what it started.
+    fn platform(taskbar: &Arc<ssd_core::ports::FakeTaskbar>) -> Platform {
+        Platform {
+            taskbar: Some(taskbar.clone()),
+            ..with_input(Arc::new(ssd_core::ports::FakeInput::default()))
+        }
+    }
+
+    async fn new(config_json: &str) -> Self {
+        let taskbar = Arc::new(ssd_core::ports::FakeTaskbar::default());
+        let platform = Self::platform(&taskbar);
+        Self::on(state_configured(config_json, platform), taskbar).await
+    }
+
+    async fn on(state: Arc<AppState>, taskbar: Arc<ssd_core::ports::FakeTaskbar>) -> Self {
+        state.new_manager_key().unwrap();
+        let programs = state.config.locked().dir().join("segredo-programas");
+        std::fs::create_dir_all(&programs).unwrap();
+        state.refresh_apps().await;
+        Self {
+            app: router(state.clone()),
+            state,
+            taskbar,
+            programs,
+        }
+    }
+
+    fn file(&self, name: &str) -> String {
+        let path = self.programs.join(name);
+        std::fs::write(&path, name).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    async fn ask(
+        &self,
+        method: &str,
+        uri: &str,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let key = key_in(&self.state);
+        let headers = [("x-manager-key", key.as_str())];
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let response = send(&self.app, method, uri, &headers, &body).await;
+        let status = response.status();
+        (status, body_of(response).await)
+    }
+
+    async fn add(&self, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+        self.ask("POST", "/api/manager/apps", body).await
+    }
+
+    async fn added(&self, body: serde_json::Value) -> String {
+        let (status, answer) = self.add(body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        answer["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn phone(&self, uri: &str) -> serde_json::Value {
+        body_of(call(&self.app, "GET", uri, &[("x-token", "tok")]).await).await
+    }
+
+    /// The ids and names the phone shows on the Apps page.
+    async fn keys(&self) -> Vec<(String, String)> {
+        self.phone("/api/apps").await["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| {
+                (
+                    a["id"].as_str().unwrap().to_owned(),
+                    a["name"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn config(&self) -> serde_json::Value {
+        let file = self.state.config.locked().dir().join("config.json");
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    }
+}
+
+const TOKEN_ONLY: &str = r#"{"token":"tok"}"#;
+
+#[tokio::test]
+async fn an_added_program_is_a_key_with_name_and_icon_and_the_panels_are_told() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let before = m.keys().await.len();
+    let rev = m.phone("/api/state").await["appsRev"].as_u64().unwrap();
+    let path = m.file("Meu Programa.exe");
+    let id = m.added(serde_json::json!({ "path": path })).await;
+    assert!(ssd_core::custom::is_id(&id));
+    let keys = m.keys().await;
+    assert_eq!(keys.len(), before + 1);
+    assert_eq!(
+        keys.last().unwrap(),
+        &(id.clone(), "Meu Programa".to_owned())
+    );
+    let apps = m.phone("/api/apps").await;
+    let own = apps["apps"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(own["hasIcon"], true);
+    assert!(!own["iconVersion"].as_str().unwrap().is_empty());
+    let icon = call(
+        &m.app,
+        "GET",
+        &format!("/api/icon/{id}"),
+        &[("x-token", "tok")],
+    )
+    .await;
+    assert_eq!(icon.status(), StatusCode::OK);
+    assert_eq!(
+        m.phone("/api/state").await["appsRev"].as_u64().unwrap(),
+        rev + 1
+    );
+    assert_eq!(events(&m.state).last().unwrap().0, "refresh");
+    // a shortcut too, with a name of the person's
+    let link = m.file("Atalho.lnk");
+    m.added(serde_json::json!({ "path": link, "name": "  Meu atalho " }))
+        .await;
+    assert_eq!(m.keys().await.last().unwrap().1, "Meu atalho");
+}
+
+#[tokio::test]
+async fn what_cannot_be_added_is_refused_with_its_reason_and_nothing_is_saved() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let good = m.file("bom.exe");
+    let script = m.file("outro.bat");
+    let folder = m.programs.join("pasta.exe");
+    std::fs::create_dir_all(&folder).unwrap();
+    let gone = m.programs.join("nao-existe.exe");
+    for (body, reason) in [
+        (serde_json::json!({}), "path"),
+        (serde_json::json!({ "path": 7 }), "path"),
+        (serde_json::json!({ "path": "" }), "path"),
+        (serde_json::json!({ "path": "a\nb.exe" }), "path"),
+        (
+            serde_json::json!({ "path": format!("C:\\{}.exe", "a".repeat(300)) }),
+            "path",
+        ),
+        (serde_json::json!({ "path": script }), "extension"),
+        (
+            serde_json::json!({ "path": "https://example.com/site.url" }),
+            "extension",
+        ),
+        (serde_json::json!({ "path": "relativo.exe" }), "relative"),
+        (
+            serde_json::json!({ "path": r"\\servidor\pasta\a.exe" }),
+            "network",
+        ),
+        (serde_json::json!({ "path": "N:/a.exe" }), "network"),
+        (serde_json::json!({ "path": gone }), "missing"),
+        (serde_json::json!({ "path": folder }), "not-a-file"),
+        (serde_json::json!({ "path": good, "name": "   " }), "name"),
+        (
+            serde_json::json!({ "path": good, "name": "n".repeat(41) }),
+            "name",
+        ),
+        (serde_json::json!({ "path": good, "name": 1 }), "name"),
+        (
+            serde_json::json!({ "path": good, "args": "a".repeat(1025) }),
+            "args",
+        ),
+        (
+            serde_json::json!({ "path": good, "args": "a\r\nb" }),
+            "args",
+        ),
+        (
+            serde_json::json!({ "path": good, "cwd": gone }),
+            "cwd-folder",
+        ),
+        (
+            serde_json::json!({ "path": good, "cwd": good }),
+            "cwd-folder",
+        ),
+        (
+            serde_json::json!({ "path": good, "cwd": r"\\servidor\pasta" }),
+            "cwd-folder",
+        ),
+    ] {
+        let reason = reason.strip_prefix("cwd-").unwrap_or(reason);
+        let (status, answer) = m.add(body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} {answer}");
+        assert_eq!(answer["reason"], reason, "{body} {answer}");
+        assert!(answer["error"].is_string());
+    }
+    let (status, _) = m
+        .ask("POST", "/api/manager/apps", serde_json::json!("x"))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(m.config().get("customApps"), None, "nothing was written");
+    // the limit
+    for n in 0..60 {
+        m.added(serde_json::json!({ "path": good, "args": format!("-n {n}") }))
+            .await;
+    }
+    let (status, answer) = m
+        .add(serde_json::json!({ "path": good, "args": "-n 60" }))
+        .await;
+    assert_eq!(
+        (status, &answer["reason"]),
+        (StatusCode::BAD_REQUEST, &serde_json::json!("limit"))
+    );
+}
+
+#[tokio::test]
+async fn the_same_program_and_arguments_is_a_409_and_other_arguments_are_another_key() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let path = m.file("jogo.exe");
+    m.added(serde_json::json!({ "path": path })).await;
+    let (status, answer) = m
+        .add(serde_json::json!({ "path": path.to_uppercase().replace(".EXE", ".exe"), "name": "Outro" }))
+        .await;
+    if cfg!(windows) {
+        assert_eq!(
+            (status, &answer["reason"]),
+            (StatusCode::CONFLICT, &serde_json::json!("duplicate"))
+        );
+    }
+    let (status, _) = m.add(serde_json::json!({ "path": path })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let second = m
+        .added(serde_json::json!({ "path": path, "args": "-janela", "name": "Jogo em janela" }))
+        .await;
+    assert!(m.keys().await.iter().any(|(id, _)| *id == second));
+    // changing one into the other is the same conflict
+    let (status, answer) = m
+        .ask(
+            "POST",
+            &format!("/api/manager/apps/{second}"),
+            serde_json::json!({ "args": "" }),
+        )
+        .await;
+    assert_eq!(
+        (status, &answer["reason"]),
+        (StatusCode::CONFLICT, &serde_json::json!("duplicate"))
+    );
+}
+
+#[tokio::test]
+async fn an_added_app_of_a_pinned_program_lives_beside_it() {
+    // the fake taskbar pins C:\Brave\brave.exe; the added entry starts the same program
+    let m = Manager::new(
+        r#"{"token":"tok","customApps":[{"id":"x000000000001","name":"Brave privado","path":"C:\\Brave\\brave.exe","args":"--incognito"}]}"#,
+    )
+    .await;
+    let keys = m.keys().await;
+    let names: Vec<&str> = keys.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!(names, ["Brave", "Code", "Terminal", "Brave privado"]);
+}
+
+#[tokio::test]
+async fn an_added_app_survives_a_restart_and_works_like_the_others() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let path = m.file("brave.exe"); // the fake windows have a "brave" open
+    let id = m
+        .added(serde_json::json!({ "path": path, "name": "Navegador", "args": "-x" }))
+        .await;
+
+    // a new agent on the same folder
+    let dir = m.state.config.locked().dir().to_owned();
+    let taskbar = Arc::new(ssd_core::ports::FakeTaskbar::default());
+    let platform = Manager::platform(&taskbar);
+    let restarted = AppState::new(Config::load(&dir).unwrap(), "PC", dir, platform);
+    let m = Manager::on(restarted, taskbar).await;
+    assert_eq!(
+        m.keys().await.last().unwrap(),
+        &(id.clone(), "Navegador".to_owned())
+    );
+    assert_eq!(
+        post(&m.app, "/api/refresh", "").await.status(),
+        StatusCode::OK
+    );
+    assert!(
+        m.keys().await.iter().any(|(key, _)| *key == id),
+        "Atualizar keeps it"
+    );
+    assert!(m.phone("/api/state").await["running"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!(id)));
+
+    // order, macros, hiding
+    let order = format!(r#"{{"page":"apps","order":["a:{id}"]}}"#);
+    assert_eq!(
+        post(&m.app, "/api/layout", &order).await.status(),
+        StatusCode::OK
+    );
+    let macros = format!(
+        r#"{{"items":[{{"id":"abrir","label":"Abrir tudo","steps":[{{"type":"launch","app":"{id}"}}]}}]}}"#
+    );
+    assert_eq!(
+        post(&m.app, "/api/editor/macros", &macros).await.status(),
+        StatusCode::OK
+    );
+    let ran = body_of(post(&m.app, "/api/macro/abrir", "").await).await;
+    assert_eq!(ran["ok"], true, "{ran}");
+    let hidden = format!(r#"{{"hidden":["{id}"]}}"#);
+    assert_eq!(
+        post(&m.app, "/api/editor/apps", &hidden).await.status(),
+        StatusCode::OK
+    );
+    assert!(!m.keys().await.iter().any(|(key, _)| *key == id));
+    let editor = m.phone("/api/editor").await;
+    assert!(editor["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["id"] == id.as_str() && a["hidden"] == true));
+}
+
+#[tokio::test]
+async fn a_tap_starts_the_added_shortcut_and_says_when_the_file_is_gone() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let path = m.file("ferramenta.exe");
+    let id = m.added(serde_json::json!({ "path": path })).await;
+    let launched = post(&m.app, &format!("/api/launch/{id}"), "").await;
+    assert_eq!(launched.status(), StatusCode::OK);
+    assert_eq!(body_of(launched).await["action"], "launched");
+    assert!(m
+        .taskbar
+        .launched()
+        .last()
+        .unwrap()
+        .ends_with(&format!("{id}.lnk")));
+
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        m.keys().await.iter().any(|(key, _)| *key == id),
+        "the key stays"
+    );
+    let gone = post(&m.app, &format!("/api/launch/{id}"), "").await;
+    assert_eq!(gone.status(), StatusCode::GONE);
+    assert!(body_of(gone).await["error"]
+        .as_str()
+        .unwrap()
+        .contains("not found"));
+    let (_, list) = m
+        .ask("GET", "/api/manager/apps", serde_json::Value::Null)
+        .await;
+    let apps = list["apps"].as_array().unwrap();
+    let own = apps.iter().find(|a| a["id"] == id.as_str()).unwrap();
+    assert_eq!(
+        (&own["missing"], &own["source"]),
+        (&serde_json::json!(true), &serde_json::json!("custom"))
+    );
+    assert_eq!(own["path"], path.as_str());
+    assert!(apps
+        .iter()
+        .filter(|a| a["source"] == "taskbar")
+        .all(|a| a["missing"] == false && a.get("path").is_none()));
+    // and after Atualizar it is still there
+    post(&m.app, "/api/refresh", "").await;
+    assert!(m.keys().await.iter().any(|(key, _)| *key == id));
+}
+
+#[tokio::test]
+async fn changing_an_added_app_changes_only_its_own_fields() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let path = m.file("a.exe");
+    let id = m
+        .added(serde_json::json!({ "path": path, "args": "-1" }))
+        .await;
+    let folder = m.programs.to_string_lossy().into_owned();
+    let uri = format!("/api/manager/apps/{id}");
+    let (status, answer) = m
+        .ask("POST", &uri, serde_json::json!({ "name": "Novo", "cwd": folder, "path": "C:\\x.exe", "id": "xffffffffffff", "typingKeys": true }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let config = m.config();
+    assert_eq!(
+        config["customApps"][0],
+        serde_json::json!({ "id": id, "name": "Novo", "path": path, "args": "-1", "cwd": folder })
+    );
+    assert_eq!(config.get("typingKeys"), None);
+    assert_eq!(m.keys().await.last().unwrap().1, "Novo");
+    for (body, reason) in [
+        (serde_json::json!({ "name": "" }), "name"),
+        (serde_json::json!({ "args": 3 }), "args"),
+        (serde_json::json!({ "cwd": "nada" }), "folder"),
+    ] {
+        let (status, answer) = m.ask("POST", &uri, body).await;
+        assert_eq!(
+            (status, &answer["reason"]),
+            (StatusCode::BAD_REQUEST, &serde_json::json!(reason))
+        );
+    }
+}
+
+#[tokio::test]
+async fn removing_an_app_takes_what_was_its_own_and_a_macro_holds_it() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let kept = m.file("fica.exe");
+    let kept = m.added(serde_json::json!({ "path": kept })).await;
+    let path = m.file("sai.exe");
+    let id = m.added(serde_json::json!({ "path": path })).await;
+    let order = format!(r#"{{"page":"apps","order":["a:{id}","a:{kept}"]}}"#);
+    post(&m.app, "/api/layout", &order).await;
+    post(
+        &m.app,
+        "/api/editor/apps",
+        &format!(r#"{{"hidden":["{id}","{kept}"]}}"#),
+    )
+    .await;
+    let macros = format!(
+        r#"{{"items":[{{"label":"Usa um","steps":[{{"type":"place","app":"{id}","monitor":0,"zone":"left"}}]}},{{"label":"Outra","steps":[{{"type":"wait","ms":100}}]}}]}}"#
+    );
+    assert_eq!(
+        post(&m.app, "/api/editor/macros", &macros).await.status(),
+        StatusCode::OK
+    );
+    let uri = format!("/api/manager/apps/{id}");
+    let (status, answer) = m.ask("DELETE", &uri, serde_json::Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(answer["reason"], "in-use");
+    assert_eq!(answer["macros"], serde_json::json!(["Usa um"]));
+
+    post(&m.app, "/api/editor/macros", r#"{"items":[]}"#).await;
+    let dir = m.state.config.locked().dir().to_owned();
+    let lnk = dir.join("custom-apps").join(format!("{id}.lnk"));
+    let icon = dir.join("icons").join(format!("{id}.png"));
+    assert!(lnk.is_file() && icon.is_file());
+    let (status, answer) = m.ask("DELETE", &uri, serde_json::Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(!lnk.exists() && !icon.exists());
+    assert!(
+        std::path::Path::new(&path).is_file(),
+        "the program itself is the person's"
+    );
+    let config = m.config();
+    assert_eq!(config["customApps"].as_array().unwrap().len(), 1);
+    assert_eq!(config["hidden"], serde_json::json!([kept]));
+    assert_eq!(
+        config["tileOrder"]["apps"],
+        serde_json::json!([format!("a:{kept}")])
+    );
+    assert!(!m.keys().await.iter().any(|(key, _)| *key == id));
+    assert_eq!(events(&m.state).last().unwrap().0, "refresh");
+    let (status, _) = m.ask("DELETE", &uri, serde_json::Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn pinned_apps_are_only_hidden_and_the_phone_cannot_add_or_remove() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let pinned = m.keys().await[0].0.clone();
+    for (method, body) in [
+        ("DELETE", serde_json::Value::Null),
+        ("POST", serde_json::json!({ "name": "x" })),
+    ] {
+        let (status, answer) = m
+            .ask(method, &format!("/api/manager/apps/{pinned}"), body)
+            .await;
+        assert_eq!(
+            (status, &answer["reason"]),
+            (StatusCode::CONFLICT, &serde_json::json!("taskbar")),
+            "{method}"
+        );
+    }
+    assert!(m.keys().await.iter().any(|(key, _)| *key == pinned));
+    let body = serde_json::json!({ "path": m.file("p.exe") }).to_string();
+    let token = [("x-token", "tok")];
+    for (method, uri) in [
+        ("GET", "/api/manager/apps"),
+        ("POST", "/api/manager/apps"),
+        ("DELETE", "/api/manager/apps/x000000000001"),
+    ] {
+        let refused = send(&m.app, method, uri, &token, &body).await;
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
+    }
+    assert_eq!(m.config().get("customApps"), None);
+}
+
+#[tokio::test]
+async fn nothing_the_phone_reads_carries_a_path() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let path = m.file("segredo.exe");
+    let folder = m.programs.to_string_lossy().into_owned();
+    let id = m
+        .added(serde_json::json!({ "path": path, "args": "--segredo-args", "cwd": folder }))
+        .await;
+    let macros =
+        format!(r#"{{"items":[{{"label":"M","steps":[{{"type":"launch","app":"{id}"}}]}}]}}"#);
+    post(&m.app, "/api/editor/macros", &macros).await;
+    let mut seen = vec![events_text(&m.state)];
+    for uri in [
+        "/api/apps",
+        "/api/editor",
+        "/api/state",
+        "/api/layout",
+        "/api/macros",
+        "/api/power",
+        "/api/windows",
+    ] {
+        seen.push(m.phone(uri).await.to_string());
+    }
+    std::fs::remove_file(&path).unwrap();
+    let gone = body_of(post(&m.app, &format!("/api/launch/{id}"), "").await).await;
+    let ran = body_of(
+        post(
+            &m.app,
+            &format!(
+                "/api/macro/{}",
+                m.phone("/api/macros").await["macros"][0]["id"]
+                    .as_str()
+                    .unwrap()
+            ),
+            "",
+        )
+        .await,
+    )
+    .await;
+    seen.extend([gone.to_string(), ran.to_string()]);
+    for text in seen {
+        assert!(
+            !text.contains("segredo-") && !text.contains(".lnk"),
+            "{text}"
+        );
+    }
+}
+
+fn events_text(state: &AppState) -> String {
+    state.push.locked().events_json().to_string()
+}
+
+#[tokio::test]
+async fn a_broken_custom_apps_list_leaves_the_agent_up_with_the_good_entries() {
+    for broken in [
+        r#""nada""#,
+        r#"[1, {"id":"x000000000001"}, {"id":"x000000000002","name":"Bom","path":"C:\\bom.exe"}]"#,
+    ] {
+        let m = Manager::new(&format!(r#"{{"token":"tok","customApps":{broken}}}"#)).await;
+        let keys = m.keys().await;
+        assert_eq!(
+            keys.len(),
+            if broken.starts_with('[') { 4 } else { 3 },
+            "{broken}"
+        );
+        // adding does not throw the broken lines away
+        let path = m.file("novo.exe");
+        m.added(serde_json::json!({ "path": path })).await;
+        if broken.starts_with('[') {
+            assert_eq!(m.config()["customApps"].as_array().unwrap().len(), 4);
+        }
+    }
+}
+
+// ---- a name and a picture of the person's own
+
+fn picture(width: u32, shade: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, width);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&vec![shade; (width * width * 3) as usize])
+            .unwrap();
+    }
+    out
+}
+
+impl Manager {
+    async fn upload(&self, id: &str, bytes: Vec<u8>) -> StatusCode {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/manager/apps/{id}/icon"))
+            .header("host", "127.0.0.1:7878")
+            .header("x-manager-key", key_in(&self.state))
+            .header("content-type", "image/png")
+            .body(Body::from(bytes))
+            .unwrap();
+        self.app.clone().oneshot(request).await.unwrap().status()
+    }
+
+    /// The name, the icon version and the icon's bytes the phone gets for an app.
+    async fn seen(&self, id: &str) -> (String, String, Vec<u8>) {
+        let apps = self.phone("/api/apps").await;
+        let app = apps["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap()
+            .clone();
+        let version = app["iconVersion"].as_str().unwrap().to_owned();
+        let uri = format!("/api/icon/{id}?v={version}");
+        let icon = call(&self.app, "GET", &uri, &[("x-token", "tok")]).await;
+        let bytes = axum::body::to_bytes(icon.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (
+            app["name"].as_str().unwrap().to_owned(),
+            version,
+            bytes.to_vec(),
+        )
+    }
+
+    async fn listed(&self, id: &str) -> serde_json::Value {
+        let (_, list) = self
+            .ask("GET", "/api/manager/apps", serde_json::Value::Null)
+            .await;
+        list["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap()
+            .clone()
+    }
+}
+
+#[tokio::test]
+async fn a_pinned_and_an_added_app_take_a_name_and_a_picture_and_give_the_originals_back() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let pinned = m.keys().await[0].0.clone();
+    let path = m.file("terminal.exe");
+    let added = m
+        .added(serde_json::json!({ "path": path, "name": "Original" }))
+        .await;
+    for id in [pinned, added] {
+        let (name, version, icon) = m.seen(&id).await;
+        let rev = m.phone("/api/state").await["appsRev"].as_u64().unwrap();
+        let uri = format!("/api/manager/apps/{id}/name");
+        let (status, answer) = m
+            .ask(
+                "POST",
+                &uri,
+                serde_json::json!({ "name": "  Do meu jeito " }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let mine = picture(64, 200);
+        assert_eq!(m.upload(&id, mine.clone()).await, StatusCode::OK);
+        assert_eq!(events(&m.state).last().unwrap().0, "refresh");
+        assert!(m.phone("/api/state").await["appsRev"].as_u64().unwrap() > rev);
+        let (new_name, new_version, new_icon) = m.seen(&id).await;
+        assert_eq!(new_name, "Do meu jeito");
+        assert_ne!(
+            new_version, version,
+            "the address of the icon changes with the picture"
+        );
+        assert_eq!(new_icon, mine);
+        // another picture, another address
+        assert_eq!(m.upload(&id, picture(32, 10)).await, StatusCode::OK);
+        assert_ne!(m.seen(&id).await.1, new_version);
+
+        let entry = m.listed(&id).await;
+        assert_eq!(
+            (
+                &entry["name"],
+                &entry["originalName"],
+                &entry["renamed"],
+                &entry["ownIcon"]
+            ),
+            (
+                &serde_json::json!("Do meu jeito"),
+                &serde_json::json!(name),
+                &serde_json::json!(true),
+                &serde_json::json!(true)
+            )
+        );
+        // the editor and the windows show the same name
+        let editor = m.phone("/api/editor").await;
+        assert!(editor["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["id"] == id.as_str() && a["name"] == "Do meu jeito"));
+
+        // each is given back on its own
+        let (status, _) = m.ask("DELETE", &uri, serde_json::Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let seen = m.seen(&id).await;
+        assert_eq!(seen.0, name);
+        assert_ne!(
+            seen.2, icon,
+            "the picture stays when only the name is given back"
+        );
+        let (status, _) = m
+            .ask(
+                "DELETE",
+                &format!("/api/manager/apps/{id}/icon"),
+                serde_json::Value::Null,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(m.seen(&id).await, (name, version, icon));
+        let dir = m.state.config.locked().dir().to_owned();
+        assert!(!dir.join("custom-icons").join(format!("{id}.png")).exists());
+    }
+    assert_eq!(m.config()["appOverrides"], serde_json::json!({}));
+}
+
+#[tokio::test]
+async fn a_name_and_a_picture_survive_a_restart_and_a_new_reading_of_the_taskbar() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let pinned = m.keys().await[1].0.clone();
+    let (status, _) = m
+        .ask(
+            "POST",
+            &format!("/api/manager/apps/{pinned}/name"),
+            serde_json::json!({ "name": "Editor" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(m.upload(&pinned, picture(16, 90)).await, StatusCode::OK);
+    let seen = m.seen(&pinned).await;
+    assert_eq!(
+        post(&m.app, "/api/refresh", "").await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(m.seen(&pinned).await, seen);
+    let dir = m.state.config.locked().dir().to_owned();
+    let taskbar = Arc::new(ssd_core::ports::FakeTaskbar::default());
+    let platform = Manager::platform(&taskbar);
+    let restarted = AppState::new(Config::load(&dir).unwrap(), "PC", dir, platform);
+    let m = Manager::on(restarted, taskbar).await;
+    assert_eq!(m.seen(&pinned).await, seen);
+}
+
+#[tokio::test]
+async fn a_bad_picture_or_name_is_refused_and_nothing_changes() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let id = m.keys().await[0].0.clone();
+    let before = m.seen(&id).await;
+    let good = picture(32, 1);
+    let mut forged = good.clone();
+    forged[19] = 255;
+    for bad in [
+        Vec::new(),
+        b"<svg/>".to_vec(),
+        vec![0xff, 0xd8, 0xff, 0xe0],
+        good[..good.len() - 1].to_vec(),
+        good[..40].to_vec(),
+        picture(257, 1),
+        forged,
+        vec![0; 300 * 1024],
+    ] {
+        let length = bad.len();
+        assert_eq!(
+            m.upload(&id, bad).await,
+            StatusCode::BAD_REQUEST,
+            "{length} bytes"
+        );
+    }
+    assert_eq!(
+        m.upload(&id, vec![0; 600 * 1024]).await,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    for body in [
+        serde_json::json!({}),
+        serde_json::json!({ "name": "" }),
+        serde_json::json!({ "name": "n".repeat(41) }),
+        serde_json::json!({ "name": 4 }),
+    ] {
+        let (status, answer) = m
+            .ask("POST", &format!("/api/manager/apps/{id}/name"), body)
+            .await;
+        assert_eq!(
+            (status, &answer["reason"]),
+            (StatusCode::BAD_REQUEST, &serde_json::json!("name"))
+        );
+    }
+    assert_eq!(m.upload("zzzz", good.clone()).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        m.upload("..%2f..%2fx", good.clone()).await,
+        StatusCode::NOT_FOUND
+    );
+    // the phone cannot
+    let refused = send(
+        &m.app,
+        "POST",
+        &format!("/api/manager/apps/{id}/name"),
+        &[("x-token", "tok")],
+        r#"{"name":"x"}"#,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(m.seen(&id).await, before);
+    assert_eq!(m.config().get("appOverrides"), None);
+    assert!(!m.state.config.locked().dir().join("custom-icons").exists());
+}
+
+#[tokio::test]
+async fn removing_an_added_app_takes_its_name_and_picture_too() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let path = m.file("x.exe");
+    let id = m.added(serde_json::json!({ "path": path })).await;
+    m.ask(
+        "POST",
+        &format!("/api/manager/apps/{id}/name"),
+        serde_json::json!({ "name": "Y" }),
+    )
+    .await;
+    assert_eq!(m.upload(&id, picture(8, 8)).await, StatusCode::OK);
+    let file = m
+        .state
+        .config
+        .locked()
+        .dir()
+        .join("custom-icons")
+        .join(format!("{id}.png"));
+    assert!(file.is_file());
+    let (status, _) = m
+        .ask(
+            "DELETE",
+            &format!("/api/manager/apps/{id}"),
+            serde_json::Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!file.exists());
+    assert_eq!(m.config()["appOverrides"], serde_json::json!({}));
+}
+
+// ---- the tabs of the panel
+
+async fn tabs(m: &Manager) -> serde_json::Value {
+    m.phone("/api/layout").await["sections"].clone()
+}
+
+#[tokio::test]
+async fn the_tabs_are_all_five_until_the_manager_chooses() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let all = serde_json::json!(["apps", "windows", "sound", "pc", "power"]);
+    assert_eq!(tabs(&m).await, all);
+    // a broken list in the file is the same as none
+    for broken in [r#"["sound"]"#, r#"["apps","apps"]"#, r#""apps""#, "[]"] {
+        let m = Manager::new(&format!(r#"{{"token":"tok","sections":{broken}}}"#)).await;
+        assert_eq!(tabs(&m).await, all, "{broken}");
+    }
+    let m = Manager::new(r#"{"token":"tok","sections":["pc","apps"]}"#).await;
+    assert_eq!(tabs(&m).await, serde_json::json!(["pc", "apps"]));
+}
+
+#[tokio::test]
+async fn only_the_manager_saves_a_valid_list_of_tabs_and_the_panels_are_told() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let seen = m.phone("/api/layout").await["revisions"]["sections"].clone();
+    let uri = "/api/manager/sections";
+    for bad in [
+        serde_json::json!({}),
+        serde_json::json!({ "sections": [] }),
+        serde_json::json!({ "sections": ["sound"] }),
+        serde_json::json!({ "sections": ["apps", "apps"] }),
+        serde_json::json!({ "sections": ["apps", "camera"] }),
+        serde_json::json!({ "sections": "apps" }),
+        serde_json::json!({ "sections": ["apps"], "revision": "x" }),
+    ] {
+        let (status, _) = m.ask("POST", uri, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(m.config().get("sections"), None);
+    assert!(events(&m.state).is_empty());
+    let phone = send(
+        &m.app,
+        "POST",
+        uri,
+        &[("x-token", "tok")],
+        r#"{"sections":["apps"]}"#,
+    )
+    .await;
+    assert_eq!(phone.status(), StatusCode::UNAUTHORIZED);
+
+    let (status, saved) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["sound", "apps"], "revision": seen }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(tabs(&m).await, serde_json::json!(["sound", "apps"]));
+    assert_eq!(events(&m.state).last().unwrap().0, "refresh");
+    // over an old revision: nothing written
+    let (status, _) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["apps"], "revision": seen }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(tabs(&m).await, serde_json::json!(["sound", "apps"]));
+    let (status, _) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["apps"], "revision": saved["revision"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    // moving keys keeps the tabs, and the answer of the layout carries them
+    let moved = body_of(
+        post(
+            &m.app,
+            "/api/layout",
+            r#"{"page":"apps","order":["a:one"]}"#,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(moved["sections"], serde_json::json!(["apps"]));
+}
+
+#[tokio::test]
+async fn energia_is_not_hidden_while_an_action_is_scheduled() {
+    let m = Manager::new(TOKEN_ONLY).await;
+    let scheduled = post(
+        &m.app,
+        "/api/power",
+        r#"{"action":"shutdown","confirm":true,"delaySec":600}"#,
+    )
+    .await;
+    assert_eq!(scheduled.status(), StatusCode::OK);
+    let uri = "/api/manager/sections";
+    let (status, answer) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["apps", "pc"] }),
+        )
+        .await;
+    assert_eq!(
+        (status, &answer["reason"]),
+        (StatusCode::CONFLICT, &serde_json::json!("scheduled"))
+    );
+    assert!(answer["error"].as_str().unwrap().contains("cancel"));
+    assert_eq!(m.config().get("sections"), None);
+    // moving it is fine
+    let (status, _) = m
+        .ask(
+            "POST",
+            uri,
+            serde_json::json!({ "sections": ["power", "apps"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        post(&m.app, "/api/power", r#"{"action":"cancel"}"#)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let (status, _) = m
+        .ask("POST", uri, serde_json::json!({ "sections": ["apps"] }))
+        .await;
+    assert_eq!(status, StatusCode::OK);
 }

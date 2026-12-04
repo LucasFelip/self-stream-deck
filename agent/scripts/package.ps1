@@ -1,5 +1,6 @@
-# Builds the interface, then the agent with it inside, and makes dist\SelfStreamDeck-<version>.zip: ssd.exe, install.ps1, uninstall.ps1,
-# launch-hidden.vbs and a SHA-256 file. With -Sign the exe is signed first (see sign.ps1).
+# Builds the interface, then the agent with it inside and the manager, and makes dist\SelfStreamDeck-<version>.zip: ssd.exe, ssd-manager.exe
+# (with WebView2Loader.dll when it needs it), install.ps1, uninstall.ps1, launch-hidden.vbs and a SHA-256 file. With -Sign both programs are
+# signed first (see sign.ps1).
 #
 #   powershell -File agent/scripts/package.ps1 [-Sign] [-SkipWeb]
 #
@@ -21,13 +22,17 @@ try {
 } finally { Pop-Location }
 
 $exe = Join-Path $root 'agent\target-pkg\release\ssd.exe'
-if ($Sign) { & (Join-Path $PSScriptRoot 'sign.ps1') -File $exe }
+$manager = Join-Path $root 'agent\target-pkg\release\ssd-manager.exe'
+if (-not (Test-Path $manager)) { throw "ssd-manager.exe not found at $manager" }
+$loader = & (Join-Path $PSScriptRoot 'webview2-loader.ps1') -Exe $manager -TargetDir (Join-Path $root 'agent\target-pkg')
+if ($Sign) { foreach ($file in $exe, $manager) { & (Join-Path $PSScriptRoot 'sign.ps1') -File $file } }
 
 $version = ((& $exe --version) -replace 'Self Stream Deck ', '').Trim()
 $stage = Join-Path $root "dist\SelfStreamDeck-$version"
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item $exe $stage
+Copy-Item $exe, $manager $stage
+if ($loader) { Copy-Item $loader $stage }
 foreach ($name in 'install.ps1', 'uninstall.ps1', 'launch-hidden.vbs') { Copy-Item (Join-Path $PSScriptRoot $name) $stage }
 
 $zip = "$stage.zip"

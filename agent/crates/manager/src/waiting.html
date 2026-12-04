@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Self Stream Deck</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: #0b0c10; color: #d7dae3; font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 34rem; padding: 24px; text-align: center; }
+  h1 { font-size: 1.4rem; margin: 0 0 8px; }
+  p { margin: 0 0 20px; color: #9aa0b0; }
+  button { font: inherit; padding: 10px 22px; border-radius: 10px; border: 1px solid #7c9cff; background: #1c2540; color: #d7dae3; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+</style>
+</head>
+<body>
+<main role="status" aria-live="polite">
+  <h1 id="title">Procurando o programa do PC…</h1>
+  <p id="text">Um instante.</p>
+  <button id="retry" type="button">Tentar de novo</button>
+</main>
+<script>
+  const words = {
+    'down': ['O programa do PC não está respondendo',
+      'O Self Stream Deck precisa estar aberto neste computador. Abra o atalho “Iniciar o agente do Self Stream Deck” no menu Iniciar (ou reinicie o PC). Esta janela carrega sozinha assim que ele responder.'],
+    'no-config': ['O programa do PC ainda não foi iniciado',
+      'Não há configuração para ler. Abra o Self Stream Deck uma vez neste computador; esta janela carrega sozinha em seguida.'],
+    'refused': ['O programa do PC recusou o acesso',
+      'O que responde neste computador não aceitou o código de pareamento. Feche outras cópias do Self Stream Deck ou reinicie o PC e tente de novo.'],
+  };
+  const retry = document.getElementById('retry');
+  window.showWaiting = (state) => {
+    const [title, text] = words[state] || words.down;
+    document.getElementById('title').textContent = title;
+    document.getElementById('text').textContent = text;
+    retry.disabled = false;
+    retry.textContent = 'Tentar de novo';
+  };
+  retry.addEventListener('click', () => {
+    retry.disabled = true;
+    retry.textContent = 'Procurando…';
+    window.ipc.postMessage('retry');
+  });
+</script>
+</body>
+</html>
