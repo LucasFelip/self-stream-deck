@@ -5,6 +5,9 @@
 //! - `macros`: what the button editor may save (shortcuts and macros), validated against a whitelist
 //! - `media`: what is shown of the media sessions (names, art type, art cache)
 //! - `taskbar`: the pinned apps (names, duplicates, order, cache) and `sha1` for their ids
+//! - `custom`: the apps added in the manager (what an entry may be)
+//! - `overrides`: a name or a picture of the person's own over an app's
+//! - `sections`: which tabs the panel shows, in what order
 //! - `windows`: which windows the Janelas page shows
 //! - `power`: the power actions and what the Energia page shows
 //! - `notices`: which notifications the deck shows
@@ -15,16 +18,19 @@
 
 pub mod adb;
 pub mod config;
+pub mod custom;
 pub mod guard;
 pub mod keys;
 pub mod macros;
 pub mod media;
 pub mod notices;
+pub mod overrides;
 pub mod ports;
 pub mod power;
 pub mod push;
 pub mod random;
 pub mod rules;
+pub mod sections;
 pub mod sha1;
 pub mod sha256;
 pub mod sync;

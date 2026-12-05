@@ -346,6 +346,11 @@ async fn run() -> Result<(), String> {
         }
     );
 
+    // after the port is ours: a copy that cannot start leaves the running one's key alone
+    if let Err(problem) = state.new_manager_key() {
+        tracing::warn!("the manager window will have no permission: manager.key could not be written ({problem})");
+    }
+
     #[cfg(windows)]
     if !args.no_tray {
         tray::start(tray::Info {
@@ -353,6 +358,7 @@ async fn run() -> Result<(), String> {
             token: config.token().to_owned(),
             webhook_key: config.webhook_key().to_owned(),
             log: args.data_dir.join("server.log"),
+            data: args.data_dir.clone(),
         });
     }
 

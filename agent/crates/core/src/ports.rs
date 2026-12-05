@@ -13,6 +13,9 @@ pub enum PortError {
     Failed(String),
     #[error("{0}")]
     NotFound(String),
+    /// what was asked for existed and is not there anymore (the file of an added app)
+    #[error("{0}")]
+    Gone(String),
 }
 
 /// 0 to 100
@@ -240,6 +243,25 @@ pub trait TaskbarPort: Send + Sync {
     fn read(&self, icon_dir: &std::path::Path) -> PortResult<Vec<crate::taskbar::TaskbarItem>>;
     /// Starts the shortcut exactly like a click on the taskbar (arguments, "start in", elevation and shell: targets included).
     fn launch(&self, lnk: &str) -> PortResult<()>;
+    /// What is at a path someone wants to add: a file of this PC (or a folder, when `folder`), or why not.
+    fn inspect(&self, path: &str, folder: bool) -> Result<(), crate::custom::Refusal>;
+    /// Makes (or brings up to date) the shortcut of an added app, in the data folder, and its icon. With the chosen file gone, what
+    /// was made before stays and is described.
+    fn adopt(
+        &self,
+        app: &crate::custom::CustomApp,
+        lnk: &std::path::Path,
+        icon: &std::path::Path,
+    ) -> PortResult<Adopted>;
+}
+
+/// What came of adopting an app.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Adopted {
+    /// the program the shortcut starts (empty: not a file, such as a shell: item)
+    pub target: String,
+    pub has_icon: bool,
+    pub icon_hash: Option<String>,
 }
 
 /// A taskbar of mentira: three shortcuts, the last one the Windows Terminal alias.
@@ -262,6 +284,54 @@ impl TaskbarPort for FakeTaskbar {
 
     fn folder(&self) -> Option<std::path::PathBuf> {
         None
+    }
+
+    /// Real files of the test's own folders; `\\server\…` and the drive `N:` play the network.
+    fn inspect(&self, path: &str, folder: bool) -> Result<(), crate::custom::Refusal> {
+        use crate::custom::Refusal;
+        if path.starts_with(r"\\") || path.to_ascii_uppercase().starts_with("N:") {
+            return Err(Refusal::Network);
+        }
+        let path = std::path::Path::new(path);
+        if !path.is_absolute() {
+            return Err(Refusal::Relative);
+        }
+        match std::fs::metadata(path) {
+            Err(_) => Err(Refusal::Missing),
+            Ok(found) if found.is_dir() != folder => Err(Refusal::NotAFile),
+            Ok(_) => Ok(()),
+        }
+    }
+
+    /// The "shortcut" is a text file with what it would start; the icon is made of the same text.
+    fn adopt(
+        &self,
+        app: &crate::custom::CustomApp,
+        lnk: &std::path::Path,
+        icon: &std::path::Path,
+    ) -> PortResult<Adopted> {
+        let failed = |e: std::io::Error| PortError::Failed(e.to_string());
+        if std::path::Path::new(&app.path).is_file() {
+            for file in [lnk, icon] {
+                if let Some(dir) = file.parent() {
+                    std::fs::create_dir_all(dir).map_err(failed)?;
+                }
+            }
+            std::fs::write(lnk, format!("{}\n{}\n{}", app.path, app.args, app.cwd))
+                .map_err(failed)?;
+            let png = [
+                &[0x89u8, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a][..],
+                app.path.as_bytes(),
+            ]
+            .concat();
+            std::fs::write(icon, &png).map_err(failed)?;
+        }
+        let png = std::fs::read(icon).ok();
+        Ok(Adopted {
+            target: app.path.clone(),
+            has_icon: png.is_some(),
+            icon_hash: png.map(|bytes| crate::sha1::sha1_hex(&bytes)),
+        })
     }
 
     fn read(&self, icon_dir: &std::path::Path) -> PortResult<Vec<crate::taskbar::TaskbarItem>> {

@@ -50,6 +50,9 @@ pub fn is_hook_path(path: &str) -> bool {
     path.starts_with(HOOK_PREFIX)
 }
 
+/// What only the manager window on this PC may do lives under this prefix: its own key, on the local port.
+pub const MANAGER_PREFIX: &str = "/api/manager/";
+
 pub struct Guard {
     token: String,
     webhook_key: String,

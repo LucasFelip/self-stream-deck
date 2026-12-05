@@ -62,6 +62,18 @@ fn defaults() -> Map<String, Value> {
     map
 }
 
+/// A number that changes when a saved list does: what an editor read, sent back when it saves, so that it cannot silently replace what
+/// someone else saved meanwhile. Taken from the value itself (FNV-1a of its JSON), so it survives a restart with nothing extra to keep.
+pub fn revision_of(value: Option<&Value>) -> u32 {
+    value
+        .unwrap_or(&Value::Null)
+        .to_string()
+        .bytes()
+        .fold(0x811c_9dc5, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+        })
+}
+
 fn new_token() -> String {
     // 128 bits from the operating system's generator, as hex
     crate::random::hex(16)
@@ -181,9 +193,24 @@ impl Config {
         self.values.get(key)
     }
 
+    /// The revision of one key's value, see [`revision_of`].
+    pub fn revision(&self, key: &str) -> u32 {
+        revision_of(self.get(key))
+    }
+
     /// What the in-app editor may change; the token and every other key stay as they are. Nothing is written when the change is refused.
     pub fn update(&mut self, patch: &Map<String, Value>) -> Result<(), ConfigError> {
-        const EDITABLE: [&str; 5] = ["shortcuts", "macros", "hidden", "tileOrder", "rules"];
+        // `customApps`, `appOverrides` and `sections` are written by the manager's routes only
+        const EDITABLE: [&str; 8] = [
+            "shortcuts",
+            "macros",
+            "hidden",
+            "tileOrder",
+            "rules",
+            "customApps",
+            "appOverrides",
+            "sections",
+        ];
         let mut next = self.values.clone();
         for key in EDITABLE {
             if let Some(value) = patch.get(key) {
@@ -193,8 +220,11 @@ impl Config {
                             .map_err(|e| ConfigError::Invalid(e.to_string()))?;
                         next.insert(key.into(), value.clone());
                     }
-                    ("shortcuts" | "macros" | "hidden", Value::Array(_))
-                    | ("tileOrder", Value::Object(_)) => {
+                    (
+                        "shortcuts" | "macros" | "hidden" | "customApps" | "sections",
+                        Value::Array(_),
+                    )
+                    | ("tileOrder" | "appOverrides", Value::Object(_)) => {
                         next.insert(key.into(), value.clone());
                     }
                     _ => return Err(ConfigError::Invalid(format!("{key} has the wrong type"))),
@@ -300,6 +330,23 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("config.json")).unwrap(),
             "{ nope"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_revision_follows_the_value_and_survives_a_restart() {
+        let dir = temp("revision");
+        let mut config = Config::load(&dir).unwrap();
+        let (macros, hidden) = (config.revision("macros"), config.revision("hidden"));
+        let mut patch = Map::new();
+        patch.insert("hidden".into(), json!(["a1"]));
+        config.update(&patch).unwrap();
+        assert_ne!(config.revision("hidden"), hidden);
+        assert_eq!(config.revision("macros"), macros);
+        assert_eq!(
+            Config::load(&dir).unwrap().revision("hidden"),
+            config.revision("hidden")
         );
         let _ = fs::remove_dir_all(&dir);
     }

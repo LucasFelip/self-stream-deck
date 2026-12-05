@@ -212,6 +212,11 @@ pub(crate) async fn launch_app(
                 return Ok("focused");
             }
         }
+        if crate::apps::is_missing(&app) {
+            return Err(PortError::Gone(
+                "the program's file was not found on the PC".into(),
+            ));
+        }
         taskbar.launch(&app.lnk)?;
         Ok("launched")
     };

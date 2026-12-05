@@ -8,6 +8,34 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
 
 ## [Não lançado]
 
+### Novo
+
+- **Gerenciador no PC:** `ssd-manager.exe` abre o painel numa janela do Windows, sem digitar endereço nem código. O instalador passa a levá-lo: o
+  atalho do menu Iniciar e o duplo clique no ícone perto do relógio o abrem (sem administrador); outro atalho inicia o programa do PC, e *Abrir painel*
+  continua no menu do ícone. Se o programa do PC estiver parado, a janela explica e carrega sozinha quando ele voltar. Ela tem uma permissão própria,
+  renovada a cada início do programa, que o celular não tem, e mostra se está conectada.
+- **Tela *Apps do PC*** no gerenciador: acrescente um programa ou atalho (`.exe` ou `.lnk`) pelo botão *Adicionar app* ou arrastando para a janela,
+  mude o nome, a imagem (PNG, JPG, WebP ou ICO), os argumentos e a pasta, oculte ou remova. O celular mostra a troca na hora e nunca recebe o
+  caminho do arquivo.
+- **Tela *Painel*** no gerenciador: uma prévia do celular, deitado ou em pé, onde botões e abas são arrastados para mudar a ordem e um clique mostra as
+  propriedades ao lado, sem abrir nada no PC.
+- **Tela *Abas*** no gerenciador: ligue só as abas que usa e mude a ordem arrastando ou pelas setas; *Restaurar padrão* volta às cinco. *Apps* sempre
+  aparece.
+- **Abas do painel:** o gerenciador pode esconder as abas que você não usa e mudar a ordem delas (a tela para isso ainda está por vir). O painel
+  abre na primeira, e uma aba escondida não consulta o PC. *Energia* não pode ser escondida com um desligamento agendado.
+
+### Mudado
+
+- **O celular atualiza sozinho:** salvar macros, atalhos, apps ocultos ou a posição de uma tecla atualiza na hora os outros painéis abertos, sem
+  precisar tocar em *Atualizar*.
+- **Edição ao mesmo tempo:** salvar no editor uma lista que foi mudada em outro painel não apaga mais o que o outro fez: o painel avisa e deixa
+  escolher entre recarregar e continuar editando.
+
+### Corrigido
+
+- **Girar o celular:** virar a tela enquanto o painel ainda deslizava depois de um arraste do dedo não leva mais para outra aba (voltava para Apps, por
+  exemplo). Você continua na aba em que estava, e o que vem logo em seguida (tocar numa aba, arrastar, um aviso que troca de aba) é atendido.
+
 ## [0.2.1] - 2026-11-27
 
 ### Mudado

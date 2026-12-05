@@ -15,11 +15,12 @@ Como o self-stream-deck funciona por dentro. Para usar o painel, veja o [README]
 |---|---|
 | `android/` | App Android fino (Kotlin, sem bibliotecas; versões no catálogo `android/gradle/libs.versions.toml`): guarda o endereço, mantém a tela ligada, vibra, expõe `Android.openSettings/vibrate/reconnect` à página. |
 | `agent/crates/core/` | A lógica sem Windows: `guard` (Host, token, bloqueio, Origin), `config`, `ports` (um trait por parte do PC e um `Fake*` de cada), `keys`, `macros`, `media`, `taskbar`, `windows`, `power`, `notices`, `push` (valores e eventos dos webhooks), `rules` (as regras e a máquina de estados que as roda), `sha1`/`sha256`. |
-| `agent/crates/api/` | O HTTP (axum): `lib.rs` (o estado e o roteador), `access.rs` (a guarda na frente de tudo), `routes.rs` (a tabela de rotas e o que os módulos compartilham), os módulos por assunto, cada um com as suas rotas (`audio`, `media`, `shortcuts`, `apps`, `winroutes`, `powerroutes`, `monitorroutes`, `editor`, `camera`, `hooks`, `automation`), `events.rs` (SSE), `statics.rs` + `embedded.rs` (a interface dentro do `.exe`). |
+| `agent/crates/api/` | O HTTP (axum): `lib.rs` (o estado e o roteador), `access.rs` (a guarda na frente de tudo), `routes.rs` (a tabela de rotas e o que os módulos compartilham), os módulos por assunto, cada um com as suas rotas (`audio`, `media`, `shortcuts`, `apps`, `winroutes`, `powerroutes`, `monitorroutes`, `editor`, `camera`, `hooks`, `automation`, `manager`), `events.rs` (SSE), `statics.rs` + `embedded.rs` (a interface dentro do `.exe`). |
 | `agent/crates/platform-windows/` | Os adaptadores: Core Audio, SMTC, teclas, barra de tarefas, janelas (DWM), energia, monitor (PDH, `nvidia-smi`, RTSS, WMI), notificações, câmera virtual, rede. É onde fica o `unsafe` da API do Windows (fora dele, só a bandeja e o job object do processo, em `agent/crates/agent`). |
 | `agent/crates/platform-linux/` | O começo do agente em Linux (spike, [ADR 0013](adr/0013-agente-em-linux-spike.md)): o monitor lido do `/proc`; o resto responde 404. Os leitores do `/proc` são funções puras e têm testes em qualquer sistema. |
 | `agent/crates/agent/` | O programa `ssd`: argumentos, bandeja (`tray.rs`), `diagnose.rs`, `data.rs` (pasta de dados e migração), `lan.rs` (HTTPS pelo Schannel, iPhone, firewall) e os scripts de certificado (embutidos). |
-| `agent/scripts/` | `package.ps1`, `install.ps1`, `uninstall.ps1`, `sign.ps1` e `launch-hidden.vbs` (a tarefa agendada o usa para subir sem janela). |
+| `agent/crates/manager/` | O programa `ssd-manager` (`wry` + `tao`): a janela do PC que mostra o painel com o WebView2, sem administrador, e cuida da escolha e do arrasto de arquivos ([ADR 0014](adr/0014-gerenciador-no-pc.md)). |
+| `agent/scripts/` | `package.ps1`, `install.ps1`, `uninstall.ps1`, `sign.ps1`, `webview2-loader.ps1` e `launch-hidden.vbs` (a tarefa agendada o usa para subir sem janela). |
 | `web/` | A interface (React + TypeScript); o `ssd` a leva dentro do `.exe`. Mudar a interface não exige recompilar o APK. |
 | `contracts/` | `openapi.yaml` (a fonte única da API) e `fixtures/fake-pc.json`. |
 | `tools/` | `check.js` (tudo), `contract-test/` (o agente contra o contrato), `agent-check/` (de fora para dentro), `hooks/`. |
@@ -38,11 +39,13 @@ Em produção entram os adaptadores de `platform-windows`; com `--fake-platform`
 **Configuração.** `core/config.rs` lê `config.json` da pasta de dados (aceita BOM, nunca sobrescreve um arquivo ilegível, porque isso giraria o token), completa com os padrões e valida os tipos das chaves editáveis.
 Cada gravação guarda a versão anterior em `config.json.bak` e move o novo arquivo por rename.
 
-**Dados.** `%APPDATA%\SelfStreamDeck\` (`--data-dir` troca; `--migrate-from` copia o token e os certificados de uma instalação anterior só quando não há config). Contém `config.json`, `.bak`, `tls/`, `icons/`, `vcam/`, `server.log`.
+**Dados.** `%APPDATA%\SelfStreamDeck\` (`--data-dir` troca; `--migrate-from` copia o token e os certificados de uma instalação anterior só quando não há config). Contém `config.json`, `.bak`, `tls/`, `icons/`, `vcam/`, `server.log` e, do gerenciador, `manager.key`, `custom-apps/`, `custom-icons/` e `manager-webview/`.
 
 **Atualização.** `update.rs`: `ssd update [--apply]` e, com `update.auto`, uma verificação por dia. Baixa por `curl.exe` (HTTPS, tamanho máximo), confere o SHA-256 do manifesto e a assinatura Authenticode (`Get-AuthenticodeSignature`) contra o certificado do próprio agente (ou `update.signer`, só no comando manual), tudo dentro de `update\` ao lado do executável, e só então roda o `msiexec /qn`, fora do job object do agente (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`) para o instalador sobreviver ao agente que ele troca.
 
-**Operação.** `ssd.exe` roda como tarefa agendada no logon (administrador, sem janela, reinício automático); a bandeja dá o painel, o código de pareamento e o registro; `ssd diagnose` junta o estado para investigar.
+**Gerenciador.** A cada início o agente grava uma chave em `manager.key`; as rotas `/api/manager/*` só respondem na porta local e a essa chave ([segurança](rede-e-seguranca.md#a-chave-do-gerenciador)). A janela lê a chave e a entrega ao painel, que então mostra as telas de `web/src/features/manager`. O que a pessoa escolhe (`customApps`, `appOverrides`, `sections`) é gravado com uma revisão por lista, e os celulares recebem o evento `refresh`.
+
+**Operação.** `ssd.exe` roda como tarefa agendada no logon (administrador, sem janela, reinício automático); a bandeja dá o gerenciador, o painel, o código de pareamento e o registro; `ssd diagnose` junta o estado para investigar.
 Um objeto de job do Windows mata o que o agente iniciou (PowerShell do firewall, auxiliares) se ele cair.
 
 ## Atualização por push (SSE)

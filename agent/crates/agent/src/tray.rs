@@ -1,7 +1,7 @@
-//! The icon by the clock: what the agent is, how to open the panel, the pairing code, the log, and a way to quit. A thread of its own with a
-//! hidden window and a message loop (the tray talks to that window); it ends with the process.
+//! The icon by the clock: what the agent is, how to open the manager and the panel, the pairing code, the log, and a way to quit. A thread of
+//! its own with a hidden window and a message loop (the tray talks to that window); it ends with the process.
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -25,6 +25,7 @@ const CODE: usize = 2;
 const LOG: usize = 3;
 const QUIT: usize = 4;
 const WEBHOOK: usize = 5;
+const MANAGER: usize = 6;
 
 /// What the menu needs to know.
 #[derive(Clone)]
@@ -33,6 +34,8 @@ pub struct Info {
     pub token: String,
     pub webhook_key: String,
     pub log: PathBuf,
+    /// where the agent keeps its files: the manager reads the same ones
+    pub data: PathBuf,
 }
 
 static INFO: std::sync::OnceLock<Info> = std::sync::OnceLock::new();
@@ -52,6 +55,42 @@ fn open(target: &str) {
             PCWSTR::null(),
             SW_SHOWNORMAL,
         );
+    }
+}
+
+fn open_panel(info: &Info) {
+    open(&format!(
+        "http://127.0.0.1:{}/?token={}",
+        info.port, info.token
+    ));
+}
+
+/// What the manager is told: the data folder of this agent. A backslash before the closing quote would escape it.
+fn manager_arguments(data: &Path) -> String {
+    let folder = data.to_string_lossy();
+    format!("--data-dir \"{}\"", folder.trim_end_matches('\\'))
+}
+
+/// The manager beside this program, opened as the person (never as administrator: files could not be dragged into it). Without it, the
+/// panel in the browser.
+fn open_manager(info: &Info) {
+    let program = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("ssd-manager.exe")))
+        .filter(|program| program.is_file());
+    let Some(program) = program else {
+        tracing::warn!("ssd-manager.exe is not beside the agent: opening the panel instead");
+        return open_panel(info);
+    };
+    let data = std::path::absolute(&info.data).unwrap_or_else(|_| info.data.clone());
+    let opened = ssd_platform_windows::open_as_user(
+        &data.join("manager.lnk"),
+        &program,
+        &manager_arguments(&data),
+    );
+    if let Err(problem) = opened {
+        tracing::warn!("could not open the manager: {problem}");
+        open_panel(info);
     }
 }
 
@@ -107,12 +146,10 @@ unsafe extern "system" fn procedure(
                 return LRESULT(0);
             };
             if event == WM_LBUTTONDBLCLK {
-                open(&format!(
-                    "http://127.0.0.1:{}/?token={}",
-                    info.port, info.token
-                ));
+                open_manager(info);
             } else if event == WM_RBUTTONUP {
                 let menu = CreatePopupMenu().unwrap_or_default();
+                let _ = AppendMenuW(menu, MF_STRING, MANAGER, w!("Abrir gerenciador"));
                 let _ = AppendMenuW(menu, MF_STRING, OPEN, w!("Abrir painel"));
                 let _ = AppendMenuW(menu, MF_STRING, CODE, w!("Mostrar código de pareamento"));
                 let _ = AppendMenuW(menu, MF_STRING, WEBHOOK, w!("Mostrar chave de webhook"));
@@ -136,10 +173,8 @@ unsafe extern "system" fn procedure(
                 let _ = PostMessageW(window, WM_NULL, WPARAM(0), LPARAM(0));
                 let _ = DestroyMenu(menu);
                 match choice {
-                    OPEN => open(&format!(
-                        "http://127.0.0.1:{}/?token={}",
-                        info.port, info.token
-                    )),
+                    MANAGER => open_manager(info),
+                    OPEN => open_panel(info),
                     CODE => show_code(info, window),
                     WEBHOOK => show_webhook(info, window),
                     LOG => open(&info.log.to_string_lossy()),
@@ -218,3 +253,22 @@ pub fn start(info: Info) {
 
 #[allow(dead_code)]
 fn _unused(_: *const c_void) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manager_is_told_the_data_folder_in_quotes() {
+        assert_eq!(
+            manager_arguments(Path::new(
+                r"C:\Users\Ana Maria\AppData\Roaming\SelfStreamDeck"
+            )),
+            r#"--data-dir "C:\Users\Ana Maria\AppData\Roaming\SelfStreamDeck""#
+        );
+        assert_eq!(
+            manager_arguments(Path::new(r"D:\dados\")),
+            r#"--data-dir "D:\dados""#
+        );
+    }
+}

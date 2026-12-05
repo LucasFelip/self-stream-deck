@@ -274,16 +274,20 @@ pub fn report(data: &Path, web_embedded: bool) -> String {
         let _ = writeln!(out, "\nusb:\n  {}", crate::adb::probe(config));
     }
 
+    let manager_key = std::fs::read_to_string(data.join("manager.key")).unwrap_or_default();
+    let manager_key = manager_key.trim().to_owned();
     let _ = writeln!(out, "\nend of the log:");
     match std::fs::read_to_string(data.join("server.log")) {
         Ok(text) => {
             let lines: Vec<&str> = text.lines().collect();
             for line in &lines[lines.len().saturating_sub(40)..] {
-                let hidden = if token.is_empty() {
-                    (*line).to_owned()
-                } else {
-                    line.replace(&token, "***")
-                };
+                let mut hidden = (*line).to_owned();
+                // the keys are never logged; should one ever be, it does not leave in the report
+                for secret in [&token, &manager_key] {
+                    if !secret.is_empty() {
+                        hidden = hidden.replace(secret.as_str(), "***");
+                    }
+                }
                 let _ = writeln!(out, "  {hidden}");
             }
         }

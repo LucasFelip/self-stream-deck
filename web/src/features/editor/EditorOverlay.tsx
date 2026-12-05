@@ -40,13 +40,15 @@ export function EditorOverlay() {
   const form = useRef<HTMLDivElement | null>(null);
   const focusNew = useRef(false);
 
-  // what the person changed and did not save yet (the blank item of "Novo atalho" alone is not a change of theirs)
-  const unsaved = useRef(false);
+  // the lists the person changed and did not save yet (the blank item of "Novo atalho" alone is not a change of theirs)
+  const unsaved = useRef(new Set<Tab>());
+  // the revision of each list as this editor read it: the PC refuses a save over a list that changed meanwhile
+  const revisions = useRef<Partial<Record<Tab, number>>>({});
   const asking = useRef(false);
 
   // Closing (the button, the dimmed strip, a drag down, Back) with unsaved changes asks first: a stray tap must not lose an 8-step macro.
   const close = useCallback(() => {
-    if (!unsaved.current) {
+    if (!unsaved.current.size) {
       editStore.closeEditor();
       return;
     }
@@ -58,7 +60,7 @@ export function EditorOverlay() {
         <p>O que você mudou aqui ainda não foi salvo no PC. Se fechar agora, as alterações se perdem.</p>
         <div className="sheet-actions">
           <button type="button" id="ed-keep" onClick={() => { asking.current = false; done(); }}>Continuar editando</button>
-          <button type="button" id="ed-discard" onClick={() => { asking.current = false; unsaved.current = false; done(); editStore.closeEditor(); }}>Descartar</button>
+          <button type="button" id="ed-discard" onClick={() => { asking.current = false; unsaved.current.clear(); done(); editStore.closeEditor(); }}>Descartar</button>
         </div>
       </>
     ));
@@ -72,7 +74,8 @@ export function EditorOverlay() {
     setData(null);
     setFailure(null);
     setDirty(false);
-    unsaved.current = false;
+    unsaved.current.clear();
+    revisions.current = {};
     asking.current = false;
     call(client.GET('/api/editor')).then((reply) => {
       if (cancelled) return;
@@ -87,6 +90,7 @@ export function EditorOverlay() {
         setDirty(true);
         focusNew.current = true;
       }
+      revisions.current = { ...reply.revisions };
       setData(reply);
       setLists(next);
       setSelected(picked);
@@ -111,31 +115,65 @@ export function EditorOverlay() {
       return draft;
     });
     setDirty(true);
-    unsaved.current = true;
+    unsaved.current.add(tab);
+  };
+
+  /** Takes the PC's version of one list, leaving the work on the others as it is. */
+  async function reload(which: Tab) {
+    try {
+      const reply = await call(client.GET('/api/editor'));
+      revisions.current[which] = reply.revisions?.[which];
+      setData(reply);
+      setLists((previous) => ({ ...previous, [which]: clone(reply[which]) }));
+      if (which !== 'apps') setSelected((previous) => ({ ...previous, [which]: Math.min(previous[which], Math.max(0, reply[which].length - 1)) }));
+      unsaved.current.delete(which);
+      setDirty(false);
+    } catch (error) {
+      toast(`Não recarregou: ${errorText(error)}`, true);
+    }
+  }
+
+  // the save was refused because the list changed somewhere else: the person chooses what happens to their work
+  const askReload = (which: Tab) => {
+    sheets.open('Mudou em outro lugar', (done) => (
+      <>
+        <header data-tone="warn"><Icon name="edit" /><h2>Mudou em outro lugar</h2></header>
+        <p>Esta lista foi mudada em outro celular ou navegador depois que você abriu o editor, e o que você fez aqui não foi salvo. Recarregar mostra a versão atual e descarta as suas mudanças nesta lista.</p>
+        <div className="sheet-actions">
+          <button type="button" id="ed-stay" onClick={done}>Continuar editando</button>
+          <button type="button" id="ed-reload" onClick={() => { done(); void reload(which); }}>Recarregar</button>
+        </div>
+      </>
+    ));
   };
 
   /** Saves the list of the current tab (the working copy, or `from` when the caller has just changed it). Returns what the PC kept, or null. */
   async function save(from: Lists = lists): Promise<Lists | null> {
+    const revision = revisions.current[tab];
     try {
       let saved = from;
       if (tab === 'shortcuts') {
-        const { shortcuts } = await call(client.POST('/api/editor/shortcuts', { body: { items: from.shortcuts as Array<{ id?: string; label: string; keys: string }> } }));
-        saved = { ...from, shortcuts: clone(shortcuts) };
+        const reply = await call(client.POST('/api/editor/shortcuts', { body: { items: from.shortcuts as Array<{ id?: string; label: string; keys: string }>, revision } }));
+        saved = { ...from, shortcuts: clone(reply.shortcuts) };
+        revisions.current.shortcuts = reply.revision;
       } else if (tab === 'macros') {
-        const { macros } = await call(client.POST('/api/editor/macros', { body: { items: from.macros } }));
-        saved = { ...from, macros: clone(macros) };
+        const reply = await call(client.POST('/api/editor/macros', { body: { items: from.macros, revision } }));
+        saved = { ...from, macros: clone(reply.macros) };
+        revisions.current.macros = reply.revision;
       } else {
-        await call(client.POST('/api/editor/apps', { body: { hidden: from.apps.filter((app) => app.hidden).map((app) => app.id) } }));
+        const reply = await call(client.POST('/api/editor/apps', { body: { hidden: from.apps.filter((app) => app.hidden).map((app) => app.id), revision } }));
+        revisions.current.apps = reply.revision;
       }
       setLists(saved);
       setDirty(false);
-      unsaved.current = false;
+      unsaved.current.delete(tab);
       setSelected((previous) => ({ shortcuts: Math.min(previous.shortcuts, Math.max(0, saved.shortcuts.length - 1)), macros: Math.min(previous.macros, Math.max(0, saved.macros.length - 1)) }));
       toast('Salvo');
       for (const key of DECK_QUERIES) void queryClient.invalidateQueries({ queryKey: [key] });
       return saved;
     } catch (error) {
-      toast(`Não salvou: ${errorText(error)}`, true);
+      if (error instanceof ApiError && error.status === 409) askReload(tab);
+      else toast(`Não salvou: ${errorText(error)}`, true);
       return null;
     }
   }
@@ -191,6 +229,7 @@ export function EditorOverlay() {
     const next = { ...lists, [key]: lists[key].filter((_, i) => i !== index) } as Lists;
     setLists(next);
     setSelected((previous) => ({ ...previous, [key]: Math.max(0, previous[key] - 1) }));
+    unsaved.current.add(key); // until the PC takes it
     void save(next); // saved straight away, with the item gone
   };
 

@@ -85,6 +85,7 @@ fn is_audited(path: &str) -> bool {
             "/api/launch/",
             "/api/shortcut/",
             ssd_core::guard::HOOK_PREFIX,
+            ssd_core::guard::MANAGER_PREFIX,
             "/api/rules/",
         ]
         .iter()
@@ -113,6 +114,12 @@ pub(crate) async fn guard(
             "too many attempts, try again in a minute",
         );
     }
+    // the manager's routes: from this PC only, and nothing but its own key opens them
+    let manager = path.starts_with(ssd_core::guard::MANAGER_PREFIX);
+    let secure = request.extensions().get::<Secure>().is_some();
+    if manager && !crate::manager::is_local(secure, ip, &host) {
+        return refused(StatusCode::NOT_FOUND, "not found");
+    }
     if method == Method::GET && is_public_asset(&path) {
         return statics::serve(&state, if_none_match.as_deref(), &path).await;
     }
@@ -139,7 +146,14 @@ pub(crate) async fn guard(
             bearer.as_deref(),
         ])
     };
-    if !hook_key
+    if manager {
+        let key = header_of(&request, crate::manager::KEY_HEADER);
+        if !state.is_manager_key(key.as_deref()) {
+            guard.record_failure(ip);
+            tracing::warn!(%ip, %method, path, "a manager request without the key");
+            return refused(StatusCode::UNAUTHORIZED, "unauthorized");
+        }
+    } else if !hook_key
         && !guard.is_authenticated(
             token_in_query.as_deref(),
             x_token.as_deref(),

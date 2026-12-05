@@ -1,4 +1,4 @@
-# Removes Self Stream Deck: the start-at-logon task, the Start Menu shortcut, the firewall rules and the program files.
+# Removes Self Stream Deck: the start-at-logon task, the Start Menu shortcuts, the firewall rules and the program files.
 # The data folder (%APPDATA%\SelfStreamDeck: pairing token, certificates) stays unless -RemoveData is given, so a reinstall keeps phones paired.
 #
 #   powershell -ExecutionPolicy Bypass -File uninstall.ps1 [-RemoveData]
@@ -23,11 +23,13 @@ if (-not (Test-Admin)) {
 
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-Get-Process ssd -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Install*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process ssd, ssd-manager -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Install*" } | Stop-Process -Force -ErrorAction SilentlyContinue
 foreach ($rule in 'Self Stream Deck (rede local)', 'Self Stream Deck (iPhone)') {
     netsh advfirewall firewall delete rule name="$rule" | Out-Null
 }
-Remove-Item (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Self Stream Deck.lnk') -Force -ErrorAction SilentlyContinue
+foreach ($name in 'Self Stream Deck.lnk', 'Iniciar o agente do Self Stream Deck.lnk') {
+    Remove-Item (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) $name) -Force -ErrorAction SilentlyContinue
+}
 Start-Sleep -Milliseconds 500
 # this script may be running from inside the folder it removes: Windows lets the delete finish after it exits
 Remove-Item $Install -Recurse -Force -ErrorAction SilentlyContinue

@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 getrandom = "0.4.3"
+# checking the pictures the person gives the apps
+png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"

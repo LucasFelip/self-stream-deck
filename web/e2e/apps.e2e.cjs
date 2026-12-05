@@ -103,6 +103,46 @@ const test = async (name, fn) => { await fn(); passed += 1; console.log(`ok     
       }
     });
 
+    const shownKeys = `[...document.querySelectorAll('.page[data-section="apps"] .tile[data-key]')].map((t) => t.dataset.key)`;
+
+    await test('two swaps in a row on a slow PC are both saved, the second on the revision the first one got back', async () => {
+      const { page, close } = await open(411, 914);
+      try {
+        deck.model.calls.length = 0;
+        deck.model.layoutDelayMs = 2500;
+        await page.holdAndDrag('.tile[data-key="a:app0"]', '.tile[data-key="a:app1"]');
+        await sleep(500); // the keys glide into place
+        await page.holdAndDrag('.tile[data-key="a:app2"]', '.tile[data-key="a:app3"]');
+        for (let i = 0; i < 100 && posts(deck, '/api/layout').length < 2; i += 1) await sleep(100);
+        await sleep(3000);
+        const [first, second] = posts(deck, '/api/layout').map((call) => call.body);
+        assert.strictEqual(second.revision, first.revision + 1);
+        assert.deepStrictEqual(deck.model.layout.apps.slice(0, 4), ['a:app1', 'a:app0', 'a:app3', 'a:app2']);
+        assert.deepStrictEqual((await page.eval(shownKeys)).slice(0, 4), ['a:app1', 'a:app0', 'a:app3', 'a:app2']);
+        assert.strictEqual(await page.eval(`document.getElementById('toast').classList.contains('show')`), false, 'no notice');
+      } finally {
+        deck.model.layoutDelayMs = 0;
+        deck.model.layout = { apps: [], shortcuts: [] };
+        close();
+      }
+    });
+
+    await test('a swap over an order changed on another phone is not saved: the panel says so and shows the order of the PC', async () => {
+      const { page, close } = await open(411, 914);
+      try {
+        const theirs = ['a:app5', 'a:app4', 'a:app3', 'a:app2', 'a:app1', 'a:app0', 'c:camera'];
+        deck.model.layout = { apps: theirs, shortcuts: [] };
+        deck.model.revisions.layout.apps += 1;
+        await page.holdAndDrag('.tile[data-key="a:app0"]', '.tile[data-key="a:app1"]');
+        await page.waitFor(`/mudada em outro painel/.test(document.getElementById('toast').textContent)`, 'the notice');
+        await page.waitFor(`JSON.stringify(${shownKeys}) === ${JSON.stringify(JSON.stringify(theirs))}`, 'the order of the PC');
+        assert.deepStrictEqual(deck.model.layout.apps, theirs, 'nothing was written over it');
+      } finally {
+        deck.model.layout = { apps: [], shortcuts: [] };
+        close();
+      }
+    });
+
     await test('a saved order is how the keys come back, and keys that are not in it follow after', async () => {
       deck.model.layout = { apps: ['a:app5', 'a:app0'], shortcuts: [] };
       const { page, close } = await open(411, 914);

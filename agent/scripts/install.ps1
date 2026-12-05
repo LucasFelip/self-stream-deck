@@ -1,5 +1,6 @@
-# Installs Self Stream Deck from the folder this script is in (the unzipped package): copies ssd.exe to Program Files, brings an earlier
-# install's pairing token and certificates along, registers the start-at-logon task (hidden, as administrator) and a Start Menu shortcut.
+# Installs Self Stream Deck from the folder this script is in (the unzipped package): copies ssd.exe and the manager to Program Files,
+# brings an earlier install's pairing token and certificates along, registers the start-at-logon task (hidden, as administrator) and the
+# Start Menu shortcuts.
 #
 #   powershell -ExecutionPolicy Bypass -File install.ps1 [-From "C:\old\data"] [-NoStart]
 #
@@ -33,12 +34,15 @@ if (-not (Test-Admin)) {
 # an agent that is running holds ssd.exe: end it first (the task, then any process left)
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Get-Process ssd -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Install*" -or $_.Path -like '*\agent\target*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process ssd-manager -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Install*" } | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 
 New-Item -ItemType Directory -Force $Install | Out-Null
 Copy-Item (Join-Path $package 'ssd.exe') $Install -Force
 Copy-Item (Join-Path $package 'launch-hidden.vbs') $Install -Force
 Copy-Item (Join-Path $package 'uninstall.ps1') $Install -Force
+Copy-Item (Join-Path $package 'ssd-manager.exe') $Install -Force
+if (Test-Path (Join-Path $package 'WebView2Loader.dll')) { Copy-Item (Join-Path $package 'WebView2Loader.dll') $Install -Force }
 $exe = Join-Path $Install 'ssd.exe'
 
 New-Item -ItemType Directory -Force $Data | Out-Null
@@ -61,9 +65,17 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName $TaskName -Action $taskAction -Trigger $trigger -Principal $principal -Settings $settings `
     -Description 'Self Stream Deck agent: starts at logon, hidden, as administrator.' -Force | Out-Null
 
-# a shortcut in the Start Menu that opens the panel (the agent is already running; the tray icon has the same entry)
+# Start Menu: the manager, and one that starts the agent again if it was closed (it normally starts at logon)
 $shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Self Stream Deck.lnk'))
+$menu = [Environment]::GetFolderPath('CommonPrograms')
+$shortcut = $shell.CreateShortcut((Join-Path $menu 'Self Stream Deck.lnk'))
+$shortcut.TargetPath = Join-Path $Install 'ssd-manager.exe'
+$shortcut.Arguments = ''
+$shortcut.WorkingDirectory = $Install
+$shortcut.IconLocation = "$exe,0"
+$shortcut.Description = 'Escolha o que aparece no celular'
+$shortcut.Save()
+$shortcut = $shell.CreateShortcut((Join-Path $menu 'Iniciar o agente do Self Stream Deck.lnk'))
 $shortcut.TargetPath = 'wscript.exe'
 $shortcut.Arguments = "//B //Nologo `"$launcher`" `"$exe`" `"$Data`""
 $shortcut.WorkingDirectory = $Install

@@ -19,6 +19,17 @@ const RESIZE_DEBOUNCE_MS = 120;
 // Landscape: the rail is on the left, so the pages are stacked and swipe up / down in the rail's order. Portrait: side by side.
 const isLandscape = (): boolean => window.matchMedia('(orientation: landscape)').matches;
 
+// A turn while the browser still glides to a snap point (a finger swipe that has just let go) does not end that glide: it was aimed at the
+// old layout and goes on to move the pager, over the page restored after the turn and over whatever the person does next (a tab, another
+// swipe). The glide belongs to the pager's scroll box and ends with it; scrolling again, or switching the snap or the overflow off and on,
+// leaves it running (measured on Chromium 158). The box is gone and back within one task, so nothing is painted without it, and the lists
+// inside the pages keep their scroll position. The pager's own position is not to be trusted afterwards: scroll to the page next.
+const endGlide = (pager: HTMLElement): void => {
+  pager.style.display = 'none';
+  void pager.offsetHeight; // the browser applies the style now, not at the next frame
+  pager.style.display = '';
+};
+
 const samePages = (a: readonly PageInfo[], b: readonly PageInfo[]): boolean => a.length === b.length && a.every((page, i) => page.id === b[i]?.id && page.section === b[i]?.section);
 const sameMetrics = (a: PagerMetrics, b: PagerMetrics): boolean => (Object.keys(a) as Array<keyof PagerMetrics>).every((key) => a[key] === b[key]);
 
@@ -36,6 +47,8 @@ export function Pager({ pages: pageNodes, nav, aboveMain, children }: PagerProps
   const activeIdRef = useRef(activeId);
   // a jump asked for that has not arrived yet: a rotation or a rebuild in the middle of the slide must aim at it, not at the page we were on
   const pending = useRef<string | null>(null);
+  // false until the first pages are there
+  const placed = useRef(false);
   const lastPageIn = useRef<Partial<Record<SectionId, string>>>({});
   const [metrics, setMetrics] = useState<PagerMetrics>(EMPTY_METRICS);
   const arranging = useRef(false);
@@ -85,20 +98,29 @@ export function Pager({ pages: pageNodes, nav, aboveMain, children }: PagerProps
     if (!pager) return undefined;
     const read = () => {
       const next = [...pager.querySelectorAll<HTMLElement>(':scope > .page')].map((page) => ({ id: page.dataset.id ?? '', section: (page.dataset.section ?? 'apps') as SectionId }));
-      setPages((previous) => (samePages(previous, next) ? previous : next));
+      if (samePages(pagesRef.current, next)) return;
+      pagesRef.current = next;
+      // pages that moved (the PC changed the order of the tabs): back to ours before the browser reports anything from the old places
+      const index = next.findIndex((page) => page.id === (pending.current ?? activeIdRef.current));
+      if (placed.current && index >= 0) scrollToIndex(index, false);
+      setPages(next);
     };
     read();
     const observer = new MutationObserver(read);
     observer.observe(pager, { childList: true });
     return () => observer.disconnect();
-  }, []);
+  }, [scrollToIndex]);
 
-  // pages came or went: stay on the page we are on (its index may have moved); if it is gone, the first page of its section, else the first
+  // pages came or went: stay on the page we are on (its index may have moved); if it is gone, the first page of its section, else the
+  // first. The panel opens on the first one, whichever tab the PC put there.
   useLayoutEffect(() => {
-    if (!pages.length) return;
-    const wanted = pending.current ?? activeIdRef.current;
+    const first = pages[0];
+    if (!first) return;
+    const wanted = placed.current ? pending.current ?? activeIdRef.current : first.id;
+    placed.current = true;
     let target = pages.findIndex((page) => page.id === wanted);
     if (target === -1) {
+      pending.current = null;
       const section = wanted.replace(/-\d+$/, '');
       target = Math.max(0, pages.findIndex((page) => page.section === section));
     }
@@ -142,7 +164,8 @@ export function Pager({ pages: pageNodes, nav, aboveMain, children }: PagerProps
     });
     observer.observe(pager);
     const orientation = window.matchMedia('(orientation: landscape)');
-    const onOrientation = () => { keep(); measure(); };
+    // the browser reports a turn before it reports the new size, so the glide is over before the page is restored for either
+    const onOrientation = () => { endGlide(pager); keep(); measure(); };
     orientation.addEventListener('change', onOrientation);
     return () => {
       cancelAnimationFrame(frame);

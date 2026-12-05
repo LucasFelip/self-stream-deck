@@ -18,6 +18,26 @@ const cases = [
   // ---- system
   { name: 'ping', method: 'GET', path: '/api/ping', status: 200 },
   { name: 'request counters', method: 'GET', path: '/api/requests', status: 200, check: (r, e) => e.assert.ok(Object.keys(r.json.counts).length > 0) },
+  { name: 'manager: the key of this start opens it', auth: 'manager', method: 'GET', path: '/api/manager/ping', status: 200 },
+  { name: 'manager: the pairing code alone does not', method: 'GET', path: '/api/manager/ping', status: 401 },
+  { name: 'manager apps: every app, the pinned ones without a path', auth: 'manager', method: 'GET', path: '/api/manager/apps', status: 200, check: (r, e) => e.assert.ok(r.json.apps.length >= 3 && r.json.apps.every((a) => a.source === 'custom' || a.path === undefined)) },
+  // the program added is the one running these tests: a real .exe of this PC (Windows only, as the agent)
+  { name: 'manager apps: add a program', auth: 'manager', method: 'POST', path: '/api/manager/apps', body: { path: process.execPath, name: 'Contrato', args: '--version' }, status: 200, remember: 'added' },
+  { name: 'manager apps: the same again is 409', auth: 'manager', method: 'POST', path: '/api/manager/apps', body: { path: process.execPath, args: '--version' }, status: 409 },
+  { name: 'manager apps: a relative path is 400', auth: 'manager', method: 'POST', path: '/api/manager/apps', body: { path: 'node.exe' }, status: 400, check: (r, e) => e.assert.strictEqual(r.json.reason, 'relative') },
+  { name: 'manager apps: change its name', auth: 'manager', method: 'POST', path: '/api/manager/apps/{added}', body: { name: 'Contrato novo' }, status: 200 },
+  { name: 'manager apps: a name of its own', auth: 'manager', method: 'POST', path: '/api/manager/apps/{added}/name', body: { name: 'Meu nome' }, status: 200 },
+  { name: 'manager apps: an empty name is 400', auth: 'manager', method: 'POST', path: '/api/manager/apps/{added}/name', body: { name: ' ' }, status: 400 },
+  { name: 'manager apps: the original name back', auth: 'manager', method: 'DELETE', path: '/api/manager/apps/{added}/name', status: 200 },
+  { name: 'manager apps: a picture of its own', auth: 'manager', method: 'POST', path: '/api/manager/apps/{added}/icon', rawBody: 'PNG', contentType: 'image/png', status: 200 },
+  { name: 'manager apps: a picture that is not a PNG is 400', auth: 'manager', method: 'POST', path: '/api/manager/apps/{added}/icon', rawBody: Buffer.from('GIF89a'), contentType: 'image/png', status: 400, check: (r, e) => e.assert.strictEqual(r.json.reason, 'icon') },
+  { name: 'manager apps: the original picture back', auth: 'manager', method: 'DELETE', path: '/api/manager/apps/{added}/icon', status: 200 },
+  { name: 'manager apps: remove it', auth: 'manager', method: 'DELETE', path: '/api/manager/apps/{added}', status: 200 },
+  { name: 'manager apps: removing it twice is 404', auth: 'manager', method: 'DELETE', path: '/api/manager/apps/{added}', status: 404 },
+  { name: 'manager apps: the pairing code alone does not add', method: 'POST', path: '/api/manager/apps', body: { path: process.execPath }, status: 401 },
+  { name: 'manager tabs: choose them', auth: 'manager', method: 'POST', path: '/api/manager/sections', body: { sections: ['apps', 'windows', 'sound', 'pc', 'power'] }, status: 200 },
+  { name: 'manager tabs: without Apps is 400', auth: 'manager', method: 'POST', path: '/api/manager/sections', body: { sections: ['sound'] }, status: 400 },
+  { name: 'manager tabs: an old revision is 409', auth: 'manager', method: 'POST', path: '/api/manager/sections', body: { sections: ['apps'], revision: 1 }, status: 409 },
   { name: 'pair-code is the token', method: 'GET', path: '/api/pair-code', status: 200, check: (r, e) => e.assert.strictEqual(r.json.code, e.fixture.token) },
   { name: 'an unknown route is a JSON 404', method: 'GET', path: '/api/nope', status: 404, spec: false, check: (r, e) => e.assert.ok(typeof r.json.error === 'string') },
 
@@ -182,11 +202,13 @@ const cases = [
   { name: 'events: an unknown topic is 400', method: 'GET', path: '/api/events?topics=state,secrets', status: 400 },
 
   // ---- layout and editor (these change the config: they come last and put back what they changed)
-  { name: 'layout read', method: 'GET', path: '/api/layout', status: 200, check: (r, e) => e.assert.deepStrictEqual(r.json, { apps: [], shortcuts: [] }) },
+  { name: 'layout read', method: 'GET', path: '/api/layout', status: 200, check: (r, e) => e.assert.deepStrictEqual([r.json.apps, r.json.shortcuts, r.json.sections.length, Object.keys(r.json.revisions).sort()], [[], [], 5, ['apps', 'sections', 'shortcuts']]) },
   { name: 'layout: unknown page is 400', method: 'POST', path: '/api/layout', body: { page: 'power', order: [] }, status: 400 },
   { name: 'layout: a malformed key is 400', method: 'POST', path: '/api/layout', body: { page: 'apps', order: ['a:ok', '../x'] }, status: 400 },
   { name: 'layout: more than 200 keys is 400', method: 'POST', path: '/api/layout', body: { page: 'apps', order: Array(201).fill('a:x') }, status: 400 },
   { name: 'layout: duplicates collapse, order is kept', method: 'POST', path: '/api/layout', body: { page: 'apps', order: ['a:one', 'a:two', 'a:one'] }, status: 200, check: (r, e) => e.assert.deepStrictEqual(r.json.apps, ['a:one', 'a:two']) },
+  { name: 'layout: an old revision is 409', method: 'POST', path: '/api/layout', body: { page: 'apps', order: [], revision: 1 }, status: 409 },
+  { name: 'layout: a revision that is not a number is 400', method: 'POST', path: '/api/layout', body: { page: 'apps', order: [], revision: 'x' }, status: 400 },
   { name: 'layout: put back', method: 'POST', path: '/api/layout', body: { page: 'apps', order: [] }, status: 200 },
   { name: 'editor data', method: 'GET', path: '/api/editor', status: 200, check: (r, e) => {
     e.assert.deepStrictEqual(r.json.apps.map((a) => [a.id, a.hidden]), [['aaaaaaaa', false], ['bbbbbbbb', false], ['cccccccc', true], ['dddddddd', false]]);
@@ -206,6 +228,9 @@ const cases = [
   { name: 'editor macros: an app that is not on the taskbar is 400', method: 'POST', path: '/api/editor/macros', body: { items: [{ label: 'x', steps: [{ type: 'launch', app: 'ghost' }] }] }, status: 400 },
   { name: 'editor macros: a wait under 100 ms is 400', method: 'POST', path: '/api/editor/macros', body: { items: [{ label: 'x', steps: [{ type: 'wait', ms: 5 }] }] }, status: 400 },
   { name: 'editor macros: a macro without steps is 400', method: 'POST', path: '/api/editor/macros', body: { items: [{ label: 'x', steps: [] }] }, status: 400 },
+  { name: 'editor shortcuts: an old revision is 409', method: 'POST', path: '/api/editor/shortcuts', body: { items: [], revision: 1 }, status: 409 },
+  { name: 'editor macros: an old revision is 409', method: 'POST', path: '/api/editor/macros', body: { items: [], revision: 1 }, status: 409 },
+  { name: 'editor apps: an old revision is 409', method: 'POST', path: '/api/editor/apps', body: { hidden: [], revision: 1 }, status: 409 },
   { name: 'editor macros: put back', method: 'POST', path: '/api/editor/macros', body: { items: [{ id: 'foco', label: 'Foco', page: 'shortcuts', steps: [{ type: 'volume', level: 20 }, { type: 'mute', muted: false }] }, { id: 'lento', label: 'Lento', page: 'shortcuts', steps: [{ type: 'wait', ms: 400 }] }] }, status: 200 },
   { name: 'editor apps: an unknown app is 400', method: 'POST', path: '/api/editor/apps', body: { hidden: ['ghost'] }, status: 400 },
   { name: 'editor apps: hide one', fixtureBound: true, method: 'POST', path: '/api/editor/apps', body: { hidden: ['bbbbbbbb'] }, status: 200 },

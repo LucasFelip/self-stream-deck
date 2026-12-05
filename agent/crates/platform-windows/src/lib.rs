@@ -44,7 +44,7 @@ pub use notifications::WindowsNotifications;
 #[cfg(windows)]
 pub use power::WindowsPower;
 #[cfg(windows)]
-pub use taskbar::WindowsTaskbar;
+pub use taskbar::{open_as_user, WindowsTaskbar};
 #[cfg(windows)]
 pub use vcam::WindowsVcam;
 #[cfg(windows)]

@@ -34,6 +34,8 @@ pub struct App {
     pub has_icon: bool,
     /// part of the icon URL, so clients fetch again when the icon changes
     pub icon_version: String,
+    /// of an app added in the manager: the file that must still be there for it to start
+    pub file: Option<String>,
 }
 
 pub fn id_of(file_name: &str) -> String {
@@ -175,16 +177,12 @@ pub fn dedupe(items: &[TaskbarItem]) -> Vec<TaskbarItem> {
     out
 }
 
-/// The Windows Terminal shortcut points at an alias that runs as WindowsTerminal.
-fn process_name(item: &TaskbarItem) -> Option<String> {
-    if item.target.is_empty() {
+/// The process a program runs as. The Windows Terminal shortcut points at an alias that runs as WindowsTerminal.
+pub fn process_name(target: &str) -> Option<String> {
+    if target.is_empty() {
         return None;
     }
-    let base = item
-        .target
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or(&item.target);
+    let base = target.rsplit(['\\', '/']).next().unwrap_or(target);
     let lower = base.to_lowercase();
     let name = lower.strip_suffix(".exe").unwrap_or(&lower).to_owned();
     Some(if name == "wt" {
@@ -200,7 +198,8 @@ pub fn to_apps(items: &[TaskbarItem], hidden: &[String]) -> Vec<App> {
         .filter(|item| !hidden.contains(&item.id))
         .map(|item| App {
             name: display_name(&item.file),
-            proc: process_name(&item),
+            proc: process_name(&item.target),
+            file: None,
             icon_version: item
                 .icon_hash
                 .as_deref()

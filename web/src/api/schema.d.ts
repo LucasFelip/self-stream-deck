@@ -21,6 +21,124 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/manager/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the manager key is the current one
+         * @description Only on the local port: a request through an HTTPS port, from another machine or to another name than this PC's loopback gets `404`. A missing or wrong key counts as a failed attempt; the pairing code and the webhook key do not open it.
+         */
+        get: operations["managerPing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/manager/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every app, hidden ones too, with the file of the added ones */
+        get: operations["managerListApps"];
+        put?: never;
+        /**
+         * Add a program of this PC to the deck
+         * @description An `.exe` or `.lnk` of this PC (not on the network). The agent makes its own shortcut in the data folder, which a tap starts through Explorer, without administrator rights. Up to 60 added apps.
+         */
+        post: operations["managerAddApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/manager/apps/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change the name, the arguments or the start folder of an added app */
+        post: operations["managerChangeApp"];
+        /** Remove an added app, with its shortcut, icon, place and hidden mark */
+        delete: operations["managerRemoveApp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/manager/apps/{id}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A name of the person's own for any app, pinned or added */
+        post: operations["managerRenameApp"];
+        /** Give the app its original name back */
+        delete: operations["managerRestoreAppName"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/manager/apps/{id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A picture of the person's own for any app
+         * @description A whole PNG of up to 256x256 pixels and 256 KB, as the body. Anything else is refused and nothing is written.
+         */
+        post: operations["managerSetAppIcon"];
+        /** Give the app its original picture back */
+        delete: operations["managerRestoreAppIcon"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/manager/sections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Choose which tabs the panel shows, and in what order
+         * @description Apps is always among them. The panels read the layout again.
+         */
+        post: operations["managerSaveSections"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pair-code": {
         parameters: {
             query?: never;
@@ -280,7 +398,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace the shortcut list */
+        /**
+         * Replace the shortcut list
+         * @description A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
+         */
         post: operations["saveShortcuts"];
         delete?: never;
         options?: never;
@@ -297,7 +418,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace the macro list */
+        /**
+         * Replace the macro list
+         * @description A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
+         */
         post: operations["saveMacros"];
         delete?: never;
         options?: never;
@@ -314,7 +438,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace the list of taskbar apps hidden from the deck */
+        /**
+         * Replace the list of taskbar apps hidden from the deck
+         * @description A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
+         */
         post: operations["saveHiddenApps"];
         delete?: never;
         options?: never;
@@ -332,7 +459,10 @@ export interface paths {
         /** Where each key sits on the Apps and Shortcuts pages */
         get: operations["getLayout"];
         put?: never;
-        /** Save the order of one page (duplicates collapse) */
+        /**
+         * Save the order of one page (duplicates collapse)
+         * @description A saved change queues a `refresh` event on the `panel` topic, so every open panel reads the keys again.
+         */
         post: operations["saveLayout"];
         delete?: never;
         options?: never;
@@ -1029,6 +1159,39 @@ export interface components {
         Error: {
             error: string;
         };
+        ManagerApp: {
+            id: string;
+            name: string;
+            /**
+             * @description pinned to the taskbar, or added in the manager
+             * @enum {unknown}
+             */
+            source: "taskbar" | "custom";
+            hidden: boolean;
+            hasIcon: boolean;
+            iconVersion: string;
+            /** @description the file of an added app is not there anymore */
+            missing: boolean;
+            /** @description what the name goes back to */
+            originalName: string;
+            renamed: boolean;
+            ownIcon: boolean;
+            /** @description only the added ones */
+            path?: string;
+            args?: string;
+            cwd?: string;
+        };
+        ManagerRefusal: {
+            error: string;
+            /** @enum {unknown} */
+            reason: "path" | "extension" | "relative" | "network" | "missing" | "not-a-file" | "name" | "args" | "folder" | "limit" | "duplicate" | "taskbar" | "in-use" | "icon";
+            /** @description with `in-use`, the macros that open or place the app */
+            macros?: string[];
+        };
+        /** @description the tabs the panel shows, in order */
+        Sections: ("apps" | "windows" | "sound" | "pc" | "power")[];
+        /** @description Changes when a saved list does. Send the one you read: if the list changed meanwhile, the answer is `409` and nothing is written. A body without it saves over whatever is there. */
+        Revision: number;
         Ok: {
             /** @constant */
             ok: true;
@@ -1186,6 +1349,11 @@ export interface components {
             name: string;
         };
         EditorData: {
+            revisions: {
+                shortcuts: components["schemas"]["Revision"];
+                macros: components["schemas"]["Revision"];
+                apps: components["schemas"]["Revision"];
+            };
             shortcuts: components["schemas"]["EditorShortcut"][];
             macros: components["schemas"]["Macro"][];
             apps: components["schemas"]["EditorApp"][];
@@ -1196,6 +1364,12 @@ export interface components {
             screens: number;
         };
         Layout: {
+            sections: components["schemas"]["Sections"];
+            revisions: {
+                apps: components["schemas"]["Revision"];
+                shortcuts: components["schemas"]["Revision"];
+                sections: components["schemas"]["Revision"];
+            };
             apps: components["schemas"]["TileKey"][];
             shortcuts: components["schemas"]["TileKey"][];
         };
@@ -1593,7 +1767,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description the action is already running or cannot be done now */
+        /** @description the action is already running or cannot be done now, or the list being saved changed after it was read */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -1665,6 +1839,388 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerPing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerListApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        apps: components["schemas"]["ManagerApp"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerAddApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description the complete path of the file */
+                    path: string;
+                    /** @description left out */
+                    name?: string;
+                    args?: string;
+                    /** @description the start folder; empty or left out, the program's own */
+                    cwd?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description added */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                    };
+                };
+            };
+            /** @description refused, with the reason */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            /** @description already added with these arguments */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            413: components["responses"]["TooLarge"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerChangeApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    args?: string;
+                    cwd?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description refused, with the reason */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            /** @description pinned to the taskbar (`taskbar`), or the same as another added app (`duplicate`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            413: components["responses"]["TooLarge"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerRemoveApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            /** @description pinned to the taskbar (`taskbar`), or used by macros (`in-use`, with their names) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerRenameApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description refused, with the reason */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["TooLarge"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerRestoreAppName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerSetAppIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/png": string;
+            };
+        };
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description not such a picture (`icon`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerRefusal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["TooLarge"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerRestoreAppIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ok */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            421: components["responses"]["BadHost"];
+            429: components["responses"]["LockedOut"];
+        };
+    };
+    managerSaveSections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sections: components["schemas"]["Sections"];
+                    revision?: components["schemas"]["Revision"];
+                };
+            };
+        };
+        responses: {
+            /** @description saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sections: components["schemas"]["Sections"];
+                        revision: components["schemas"]["Revision"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["CrossOrigin"];
+            404: components["responses"]["NotFound"];
+            /** @description changed after it was read, or Energia cannot be hidden while an action is scheduled (`reason: scheduled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["TooLarge"];
             421: components["responses"]["BadHost"];
             429: components["responses"]["LockedOut"];
         };
@@ -1839,6 +2395,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["CrossOrigin"];
             404: components["responses"]["NotFound"];
+            /** @description the file of an added app is not on the PC anymore */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     setMic: {
@@ -2028,6 +2593,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    revision?: components["schemas"]["Revision"];
                     items: {
                         id?: string;
                         label: string;
@@ -2046,12 +2612,14 @@ export interface operations {
                 content: {
                     "application/json": {
                         shortcuts: components["schemas"]["EditorShortcut"][];
+                        revision: components["schemas"]["Revision"];
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["TooLarge"];
         };
     };
@@ -2065,6 +2633,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    revision?: components["schemas"]["Revision"];
                     items: {
                         id?: string;
                         label: string;
@@ -2084,12 +2653,14 @@ export interface operations {
                 content: {
                     "application/json": {
                         macros: components["schemas"]["Macro"][];
+                        revision: components["schemas"]["Revision"];
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["TooLarge"];
         };
     };
@@ -2104,6 +2675,7 @@ export interface operations {
             content: {
                 "application/json": {
                     hidden: string[];
+                    revision?: components["schemas"]["Revision"];
                 };
             };
         };
@@ -2114,12 +2686,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Ok"];
+                    "application/json": {
+                        /** @constant */
+                        ok: true;
+                        revision: components["schemas"]["Revision"];
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     getLayout: {
@@ -2153,6 +2730,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    revision?: components["schemas"]["Revision"];
                     /** @enum {unknown} */
                     page: "apps" | "shortcuts";
                     order: components["schemas"]["TileKey"][];
@@ -2172,6 +2750,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     getVolume: {

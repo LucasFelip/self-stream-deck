@@ -48,6 +48,21 @@ agent\target\release\ssd.exe --data-dir .\dados-teste --web-dir web\dist --port 
 
 Para o `check.js` rodar sozinho antes de cada `git push`: `git config core.hooksPath tools/hooks` (pule uma vez com `git push --no-verify`). No GitHub, o fluxo `.github/workflows/build.yml` roda a cada push na `main` e em pull requests: `check.js --ci`, o MSI (WiX 3.14) e o APK de depuração, que ficam como artefatos da execução. Quando tudo passa na `main`, um quarto job atualiza a [versão `latest-build`](https://github.com/LucasFelip/self-stream-deck/releases/tag/latest-build) com o `SelfStreamDeck.msi` e o `SelfStreamDeck-debug.apk` do último commit (sempre os mais recentes, com `SHA256SUMS.txt`). Eles **não são assinados**: servem para testar e conferir que compilam ([ADR 0006](adr/0006-verificacao-local-sem-actions.md)).
 
+## O gerenciador (a janela do PC)
+
+`ssd-manager.exe` (`agent/crates/manager`) abre numa janela do Windows, com o WebView2, o painel do agente que está rodando no PC. Lê a porta e o código
+de pareamento do `config.json` da pasta de dados e não precisa de administrador. O MSI e o zip o levam (`build-msi.ps1` e `package.ps1` copiam a
+DLL abaixo quando o programa a pede).
+
+```powershell
+cd agent
+cargo build -p ssd-manager
+Copy-Item (Get-ChildItem target\debuguild\webview2-com-sys-*\outd\WebView2Loader.dll | Select-Object -First 1) target\debugtarget\debug\ssd-manager.exe --data-dir ..\dados-teste
+```
+
+No alvo GNU o programa precisa da `WebView2Loader.dll` ao lado dele (a cópia acima); no MSVC ela vai dentro do executável. Só a build de depuração aceita
+`--debug-port N` (a depuração remota do navegador), `--background`, `--simulate-elevated` e `--simulate-no-webview2`; a de release recusa as quatro.
+
 ## Testes
 
 | O quê | Comando | Confere |
@@ -160,6 +175,7 @@ O botão **Bloquear tela** usa o papel de administrador do aparelho, só com a p
 | `agent/crates/api` | o HTTP (axum): o fluxo do pedido, as rotas, os eventos SSE, os arquivos estáticos (o painel embutido) |
 | `agent/crates/platform-windows` | os adaptadores: Core Audio, SMTC, teclas, barra de tarefas, janelas, energia, monitor, notificações, câmera virtual, rede. É onde fica o `unsafe` da API do Windows |
 | `agent/crates/agent` | o programa `ssd`: argumentos, bandeja, `diagnose`, atualização, HTTPS do Wi-Fi e do iPhone |
+| `agent/crates/manager` | o programa `ssd-manager`: a janela do PC com o painel |
 | `web/src` | `api/` (cliente gerado do contrato), `features/` (uma pasta por assunto), `shell/` (abas, menu, barra offline), `lib/` |
 | `android/app/src/main` | `MainActivity.kt`, `Connection.kt`, `LockAdmin.kt` |
 

@@ -12,15 +12,15 @@ use axum::response::Response;
 use serde_json::{json, Map, Value};
 use ssd_core::macros::{macro_list, normalize_macros, normalize_shortcuts};
 use ssd_core::ports::{Mute, Zone};
-use ssd_core::taskbar::{to_apps, App};
+use ssd_core::taskbar::App;
 
-use crate::routes::error;
+use crate::routes::{changed_meanwhile, error, revision_asked};
 use crate::shortcuts::shortcuts;
 use crate::winroutes::launch_app;
 use crate::{json, AppState};
 
 fn all_apps(state: &AppState) -> Vec<App> {
-    to_apps(&state.apps.locked().items, &[])
+    crate::apps::all(state)
 }
 
 /// The editor can be turned off with `"editor": false`.
@@ -35,15 +35,27 @@ fn editor_on(state: &AppState) -> Result<(), Response> {
     }
 }
 
-fn save(state: &AppState, key: &str, value: Vec<Value>) -> Result<(), Response> {
+/// Writes a list, unless it changed since the revision the editor saw; the new revision.
+fn save(
+    state: &AppState,
+    key: &str,
+    value: Vec<Value>,
+    seen: Option<u32>,
+) -> Result<u32, Response> {
     let mut patch = Map::new();
     patch.insert(key.to_owned(), Value::Array(value));
-    state
-        .config
-        .lock()
-        .unwrap()
+    // one lock from the comparison to the write, or two saves could both pass it
+    let mut config = state.config.locked();
+    if seen.is_some_and(|seen| seen != config.revision(key)) {
+        return Err(changed_meanwhile());
+    }
+    config
         .update(&patch)
-        .map_err(|problem| error(StatusCode::BAD_REQUEST, &problem.to_string()))
+        .map_err(|problem| error(StatusCode::BAD_REQUEST, &problem.to_string()))?;
+    let revision = config.revision(key);
+    drop(config);
+    crate::hooks::reload_panels(state);
+    Ok(revision)
 }
 
 fn shortcut_list(state: &AppState) -> Vec<Value> {
@@ -82,6 +94,11 @@ async fn route(
 ) -> Result<Response, Response> {
     editor_on(state)?;
     if !post {
+        // read before the lists: a save in between then shows as a conflict later, never as a list that silently replaces it
+        let revisions = {
+            let config = state.config.locked();
+            json!({ "shortcuts": config.revision("shortcuts"), "macros": config.revision("macros"), "apps": config.revision("hidden") })
+        };
         let hidden: HashSet<String> = match state.config.locked().get("hidden") {
             Some(Value::Array(ids)) => ids
                 .iter()
@@ -118,25 +135,33 @@ async fn route(
                 "apps": apps,
                 "devices": { "playback": names(&devices.playback), "capture": names(&devices.capture) },
                 "screens": monitors.len().max(1),
+                "revisions": revisions,
             }),
         ));
     }
     let request = body_object(body)?;
+    let seen = revision_asked(&request)?;
     Ok(match path {
         "/api/editor/shortcuts" => {
             let typing = state.config.locked().flag("typingKeys");
             let items = normalize_shortcuts(request.get("items"), typing)
                 .map_err(|e| error(StatusCode::BAD_REQUEST, &e.0))?;
-            save(state, "shortcuts", items)?;
-            json(StatusCode::OK, json!({ "shortcuts": shortcut_list(state) }))
+            let revision = save(state, "shortcuts", items, seen)?;
+            json(
+                StatusCode::OK,
+                json!({ "shortcuts": shortcut_list(state), "revision": revision }),
+            )
         }
         "/api/editor/macros" => {
             let known: HashSet<String> = all_apps(state).into_iter().map(|a| a.id).collect();
             let typing = state.config.locked().flag("typingKeys");
             let items = normalize_macros(request.get("items"), &known, typing)
                 .map_err(|e| error(StatusCode::BAD_REQUEST, &e.0))?;
-            save(state, "macros", items)?;
-            json(StatusCode::OK, json!({ "macros": macros_now(state) }))
+            let revision = save(state, "macros", items, seen)?;
+            json(
+                StatusCode::OK,
+                json!({ "macros": macros_now(state), "revision": revision }),
+            )
         }
         "/api/editor/apps" => {
             let known: HashSet<String> = all_apps(state).into_iter().map(|a| a.id).collect();
@@ -150,14 +175,14 @@ async fn route(
             {
                 return Err(error(StatusCode::BAD_REQUEST, "invalid hidden"));
             }
-            let mut seen = HashSet::new();
+            let mut listed = HashSet::new();
             let unique: Vec<Value> = hidden
                 .iter()
-                .filter(|id| seen.insert(id.as_str().unwrap_or_default().to_owned()))
+                .filter(|id| listed.insert(id.as_str().unwrap_or_default().to_owned()))
                 .cloned()
                 .collect();
-            save(state, "hidden", unique)?;
-            json(StatusCode::OK, json!({ "ok": true }))
+            let revision = save(state, "hidden", unique, seen)?;
+            json(StatusCode::OK, json!({ "ok": true, "revision": revision }))
         }
         _ => error(StatusCode::NOT_FOUND, "not found"),
     })

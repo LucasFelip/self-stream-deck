@@ -114,7 +114,16 @@ const EXE = process.env.SSD_AGENT_EXE || path.join(ROOT, 'agent', 'target', 'rel
 const WEB = path.join(ROOT, 'web', 'dist');
 const JPEG = fs.readFileSync(path.join(ROOT, 'agent', 'crates', 'api', 'assets', 'nosignal.jpg'));
 const WEBHOOK_KEY = 'contract-webhook-key-0123456789ab';
+// a whole 1x1 PNG, for the picture of an app
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A port nobody holds, asked of the system: a fixed range met services of Windows (Delivery Optimization listens on 7680).
+const freePort = () => new Promise((resolve, reject) => {
+  const server = require('node:net').createServer();
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
+});
 
 async function startAgent(port, overrides) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ssd-contract-'));
@@ -123,7 +132,7 @@ async function startAgent(port, overrides) {
   const url = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const up = await request(url, fixture.token, { method: 'GET', path: '/api/ping' }).then((r) => r.status === 200, () => false);
-    if (up) return { url, token: fixture.token, webhookKey: WEBHOOK_KEY, calls: [], external: true, close: () => { child.kill(); fs.rmSync(data, { recursive: true, force: true }); } };
+    if (up) return { url, token: fixture.token, webhookKey: WEBHOOK_KEY, managerKey: fs.readFileSync(path.join(data, 'manager.key'), 'utf8'), calls: [], external: true, close: () => { child.kill(); fs.rmSync(data, { recursive: true, force: true }); } };
     await sleep(250);
   }
   child.kill();
@@ -204,13 +213,23 @@ async function runCase(c, targets, env, canOs) {
     return skip(c.name, 'runs an OS program; needs a fake platform');
   }
 
+  if (c.auth === 'manager') {
+    if (!target.managerKey) return skip(c.name, 'needs the manager key of an agent this test started');
+    c = { ...c, headers: { ...c.headers, 'X-Manager-Key': target.managerKey } };
+  }
+  // `{name}` in a path is a value an earlier case remembered from its answer (c.remember)
+  if (c.path.includes('{')) {
+    const path_ = c.path.replace(/\{(\w+)\}/g, (whole, name) => target.remembered?.[name] ?? whole);
+    if (path_.includes('{')) return skip(c.name, 'an earlier case it depends on did not run');
+    c = { ...c, path: path_ };
+  }
   if (c.before) c.before(target.hooks);
   try {
     target.calls.length = 0;
     const second = c.concurrentWith && (async () => { await new Promise((r) => setTimeout(r, 50)); return null; })();
     const first = c.concurrentWith ? request(target.url, target.token, { method: c.concurrentWith.method, path: c.concurrentWith.path }) : null;
     if (second) await second;
-    const res = await request(target.url, target.token, c.rawBody === 'JPEG' ? { ...c, rawBody: JPEG } : c);
+    const res = await request(target.url, target.token, c.rawBody === 'JPEG' ? { ...c, rawBody: JPEG } : c.rawBody === 'PNG' ? { ...c, rawBody: PNG } : c);
     const firstRes = first ? await first : null;
 
     if (c.orClosed && res.status === 'closed') { ok(`${c.name} (connection closed)`); return; }
@@ -239,6 +258,7 @@ async function runCase(c, targets, env, canOs) {
       }
       covered.add(`${found.method} ${found.template} ${res.status}`);
     }
+    if (c.remember) target.remembered = { ...target.remembered, [c.remember]: res.json.id };
     if (c.check) {
       // the fake PC of the Rust agent is its own (other ids and names, no call log): the values the fixture dictates are checked only where
       // the target is backed by the fixture; status, content type and schema are checked everywhere
@@ -450,14 +470,13 @@ async function uiHarnessChecks() {
         console.error('Build the agent (cargo build --release in agent/) and the interface (npm run build in web/) first, or set SSD_AGENT_EXE.');
         process.exit(2);
       }
-      const base = 7600 + (process.pid % 100) * 2;
-      const main = await startAgent(base, {});
-      const locked = await startAgent(base + 1, { editor: false, powerControls: false });
+      const main = await startAgent(await freePort(), {});
+      const locked = await startAgent(await freePort(), { editor: false, powerControls: false });
       inProc = { close: () => { main.close(); locked.close(); } };
       targets = { default: main, locked };
       canOs = true;
       makeFresh = async () => {
-        const fresh = await startAgent(base + 300 + (process.pid % 50), {});
+        const fresh = await startAgent(await freePort(), {});
         return fresh;
       };
     }
