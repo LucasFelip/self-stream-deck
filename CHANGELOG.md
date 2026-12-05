@@ -8,6 +8,8 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
 
 ## [Não lançado]
 
+## [0.3.0] - 2026-12-05
+
 ### Novo
 
 - **Gerenciador no PC:** `ssd-manager.exe` abre o painel numa janela do Windows, sem digitar endereço nem código. O instalador passa a levá-lo: o
@@ -21,8 +23,9 @@ Como publicar uma versão: [docs/desenvolvimento.md](docs/desenvolvimento.md#pub
   propriedades ao lado, sem abrir nada no PC.
 - **Tela *Abas*** no gerenciador: ligue só as abas que usa e mude a ordem arrastando ou pelas setas; *Restaurar padrão* volta às cinco. *Apps* sempre
   aparece.
-- **Abas do painel:** o gerenciador pode esconder as abas que você não usa e mudar a ordem delas (a tela para isso ainda está por vir). O painel
-  abre na primeira, e uma aba escondida não consulta o PC. *Energia* não pode ser escondida com um desligamento agendado.
+- **Abas do painel:** o painel abre na primeira aba que você deixou, e uma aba escondida não consulta o PC. *Energia* não pode ser escondida com um
+  desligamento agendado.
+- **No `config.json`:** o gerenciador guarda o que você escolheu em `customApps`, `appOverrides` e `sections` (veja [configuração](docs/configuracao.md)).
 
 ### Mudado
 
@@ -150,7 +153,8 @@ A reestruturação ([plano](docs/plano-reestruturacao.md), [retrospectiva](docs/
 O protótipo em Node: painel de apps, atalhos, som, janelas, PC e energia; editor de botões e macros; acesso por Wi-Fi com certificado fixado;
 câmera do celular como webcam; notificações do Windows; redesign por orientação (trilho em paisagem, barra em retrato); suporte ao iPhone.
 
-[Não lançado]: https://github.com/LucasFelip/self-stream-deck/compare/v0.2.1...HEAD
+[Não lançado]: https://github.com/LucasFelip/self-stream-deck/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/LucasFelip/self-stream-deck/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/LucasFelip/self-stream-deck/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/LucasFelip/self-stream-deck/compare/v0.1.7...v0.2.0
 [0.1.7]: https://github.com/LucasFelip/self-stream-deck/compare/v0.1.6...v0.1.7
