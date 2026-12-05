@@ -4,7 +4,7 @@ members = ["crates/core", "crates/api", "crates/agent", "crates/manager", "crate
 
 [workspace.package]
 edition = "2021"
-version = "0.2.1"
+version = "0.3.0"
 publish = false
 license = "MIT"
 
